@@ -1,0 +1,121 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace ClaudeUsageTray;
+
+internal enum UsageStatus { Ok, NotLoggedIn, CliNotFound, Timeout, CliError, NoLimits, UnknownFormat }
+
+internal sealed record UsageLimit(string Source, double Percent, DateTimeOffset? ResetsAt, string? ResetText)
+{
+    public bool IsSession => Source.Equals("Current session", StringComparison.OrdinalIgnoreCase);
+
+    public string ShortLabel
+    {
+        get
+        {
+            if (IsSession) return "5 h";
+            var m = Regex.Match(Source, @"^Current week(?: \((.+)\))?$", RegexOptions.IgnoreCase);
+            if (!m.Success) return Source;
+            return !m.Groups[1].Success || m.Groups[1].Value.Equals("all models", StringComparison.OrdinalIgnoreCase)
+                ? "Semaine" : $"Semaine ({m.Groups[1].Value})";
+        }
+    }
+
+    public string LongLabel => IsSession ? "Limite de 5 heures"
+        : ShortLabel == "Semaine" ? "Semaine, tous les modèles" : ShortLabel;
+}
+
+internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit> Limits, DateTimeOffset At)
+{
+    public UsageLimit? Session => Limits.FirstOrDefault(l => l.IsSession);
+
+    public static UsageReading Failed(UsageStatus status, DateTimeOffset at) => new(status, [], at);
+
+    public string Message => Status switch
+    {
+        UsageStatus.Ok => "",
+        UsageStatus.NotLoggedIn => "Claude Code n'est pas connecté. Lance « claude auth login » dans un terminal.",
+        UsageStatus.CliNotFound => "claude.exe est introuvable. Installe Claude Code ou vérifie le PATH.",
+        UsageStatus.Timeout => "Claude Code n'a pas répondu à temps.",
+        UsageStatus.NoLimits => "Claude Code n'a pas fourni les limites. Nouvel essai bientôt.",
+        UsageStatus.UnknownFormat => "Réponse de Claude Code non reconnue. Le format a peut-être changé.",
+        _ => "Claude Code a signalé une erreur.",
+    };
+}
+
+/// <summary>Seul fichier qui dépend du texte de « /usage ».</summary>
+internal static partial class UsageParser
+{
+    [GeneratedRegex(@"^(?<label>[^:\r\n]+): (?<pct>\d+(?:\.\d+)?)% used(?:\s+·\s+resets (?<reset>[^\r\n]+?))?\s*$", RegexOptions.Multiline)]
+    private static partial Regex LimitLine();
+
+    [GeneratedRegex(@"^(?<when>.+?)(?: \((?<zone>[^)]+)\))?$")]
+    private static partial Regex ResetText();
+
+    public static UsageReading Parse(string json, DateTimeOffset now)
+    {
+        string text;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("result", out var result) || result.ValueKind != JsonValueKind.String)
+                return UsageReading.Failed(UsageStatus.UnknownFormat, now);
+            if (root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True)
+                return UsageReading.Failed(UsageStatus.CliError, now);
+            text = result.GetString()!;
+        }
+        catch (JsonException)
+        {
+            return UsageReading.Failed(UsageStatus.UnknownFormat, now);
+        }
+
+        var limits = new List<UsageLimit>();
+        foreach (Match m in LimitLine().Matches(text))
+        {
+            var reset = m.Groups["reset"].Success ? m.Groups["reset"].Value : null;
+            limits.Add(new UsageLimit(m.Groups["label"].Value.Trim(),
+                double.Parse(m.Groups["pct"].Value, CultureInfo.InvariantCulture),
+                reset is null ? null : ParseReset(reset, now), reset));
+        }
+
+        if (limits.Count > 0) return new UsageReading(UsageStatus.Ok, limits, now);
+        if (text.Contains("using your subscription")) return UsageReading.Failed(UsageStatus.NoLimits, now);
+        // Sans compte relié, /usage ne montre que le coût de la session.
+        return UsageReading.Failed(text.Contains("Total duration (API):") ? UsageStatus.NotLoggedIn : UsageStatus.UnknownFormat, now);
+    }
+
+    internal static DateTimeOffset? ParseReset(string text, DateTimeOffset now)
+    {
+        var m = ResetText().Match(text.Trim());
+        if (!m.Success) return null;
+        var zone = TimeZoneInfo.Local;
+        if (m.Groups["zone"].Success)
+        {
+            if (!TimeZoneInfo.TryFindSystemTimeZoneById(m.Groups["zone"].Value, out var found)) return null;
+            zone = found;
+        }
+
+        var when = m.Groups["when"].Value;
+        var today = TimeZoneInfo.ConvertTime(now, zone).DateTime;
+
+        if (DateTime.TryParseExact(when, ["h:mmtt", "htt"], CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault, out var time))
+        {
+            var t = today.Date + time.TimeOfDay;
+            return At(t < today ? t.AddDays(1) : t, zone);
+        }
+
+        // Sans année : retenir l'année qui place la date au plus près de maintenant.
+        DateTime? best = null;
+        foreach (var year in new[] { today.Year - 1, today.Year, today.Year + 1 })
+            if (DateTime.TryParseExact($"{year} {when}", ["yyyy MMM d, h:mmtt", "yyyy MMM d, htt"],
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                && (best is null || (d - today).Duration() < (best.Value - today).Duration()))
+                best = d;
+        return best is null ? null : At(best.Value, zone);
+    }
+
+    private static DateTimeOffset At(DateTime local, TimeZoneInfo zone) => new(local, zone.GetUtcOffset(local));
+}
