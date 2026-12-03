@@ -40,7 +40,7 @@ internal static class TrayGlyph
         // Truncated, so 100 never shows before the limit is reached.
         var text = percent is null ? "?" : Math.Min(999, Math.Floor(percent.Value)).ToString("0");
         using var path = new GraphicsPath();
-        using var family = new FontFamily(Fonts.Text);
+        using var family = new FontFamily("Segoe UI");
         path.AddString(text, family, (int)FontStyle.Bold, 100, PointF.Empty, StringFormat.GenericTypographic);
         var b = path.GetBounds();
         var scale = Math.Min(size * 0.88f / b.Width, size * 0.66f / b.Height);

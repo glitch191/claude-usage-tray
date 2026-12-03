@@ -21,7 +21,6 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _zoom = new("Zoom");
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly System.Windows.Forms.Timer _first = new() { Interval = 1 };
-    private Font? _menuFont;
     private DateTimeOffset _lastStart = DateTimeOffset.MinValue;
     private bool _isReading;
     private bool _isClosing;
@@ -63,7 +62,6 @@ internal sealed class TrayContext : ApplicationContext
         }
         _menu.Items.Add(_zoom);
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(new ToolStripMenuItem($"Version {Application.ProductVersion}") { Enabled = false });
         _menu.Items.Add("Quit", null, (_, _) => Quit());
         _menu.Opening += (_, _) =>
         {
@@ -71,8 +69,6 @@ internal sealed class TrayContext : ApplicationContext
             foreach (ToolStripMenuItem item in _interval.DropDownItems) item.Checked = (int)item.Tag! == _settings.Interval;
             foreach (ToolStripMenuItem item in _zoom.DropDownItems) item.Checked = (int)item.Tag! == _settings.Zoom;
         };
-        _settings.ZoomChanged += ScaleMenu;
-        ScaleMenu();
     }
 
     private void RestartTimer()
@@ -80,21 +76,6 @@ internal sealed class TrayContext : ApplicationContext
         _timer.Stop();
         _timer.Interval = _settings.Interval * 60_000;
         _timer.Start();
-    }
-
-    private void ScaleMenu()
-    {
-        var scale = _menu.DeviceDpi / 96f * _settings.Zoom / 100f;
-        var old = _menuFont;
-        _menuFont = new Font(Fonts.Text, 16 * scale, GraphicsUnit.Pixel);
-        _menu.Font = _menuFont;
-        _zoom.DropDown.Font = _menuFont;
-        _interval.DropDown.Font = _menuFont;
-        var padding = new Padding(0, (int)(5 * scale), 0, (int)(5 * scale));
-        foreach (var item in _menu.Items.Cast<ToolStripItem>()
-                     .Concat(_zoom.DropDownItems.Cast<ToolStripItem>()).Concat(_interval.DropDownItems.Cast<ToolStripItem>()))
-            if (item is ToolStripMenuItem) item.Padding = padding;
-        old?.Dispose();
     }
 
     private async Task TogglePanelAsync()
@@ -181,7 +162,6 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (disposing)
         {
-            _settings.ZoomChanged -= ScaleMenu;
             _settings.IntervalChanged -= RestartTimer;
             _timer.Dispose();
             _first.Dispose();
@@ -189,7 +169,6 @@ internal sealed class TrayContext : ApplicationContext
             _tray.Dispose();
             icon?.Dispose();
             _menu.Dispose();
-            _menuFont?.Dispose();
             _panel.Dispose();
         }
         base.Dispose(disposing);

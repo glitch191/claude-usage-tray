@@ -2,10 +2,10 @@ using System.Text.Json;
 
 namespace ClaudeUsageTray;
 
-/// <summary>Interface zoom and refresh interval, kept between launches.</summary>
+/// <summary>Panel zoom and refresh interval, kept between launches.</summary>
 internal sealed class AppSettings
 {
-    public const int DefaultZoom = 125, MinZoom = 100, MaxZoom = 200, ZoomStep = 25;
+    public const int DefaultZoom = 125, MinZoom = 50, MaxZoom = 200, ZoomStep = 25;
 
     public const int DefaultInterval = 5;
     public static readonly IReadOnlyList<int> Intervals = [1, 2, 5, 10, 15, 30, 60];

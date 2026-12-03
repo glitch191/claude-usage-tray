@@ -81,7 +81,7 @@ internal static class Tests
         Is("new period", tracker.Check(At(76, end.AddHours(5))).Count, 1);
 
         foreach (var (w, h) in new[] { (1920, 1080), (2560, 1440), (2560, 1080), (3440, 1440), (1280, 720) })
-            foreach (var z in new[] { 100, 125, 150, 200 })
+            foreach (var z in new[] { 50, 75, 100, 125, 150, 200 })
             {
                 var settings = new AppSettings(null);
                 settings.SetZoom(z);
@@ -115,6 +115,9 @@ internal static class Tests
         Is("default zoom", saved.Zoom, 125);
         saved.SetZoom(500);
         Is("zoom limit", saved.Zoom, 200);
+        saved.SetZoom(0);
+        Is("zoom minimum", saved.Zoom, 50);
+        saved.SetZoom(200);
         Is("zoom kept", new AppSettings(file0).Zoom, 200);
         Is("default interval", saved.Interval, 5);
         saved.SetInterval(15);
@@ -180,7 +183,7 @@ internal static class Tests
         stale.Apply(UsageReading.Failed(UsageStatus.NotLoggedIn, now));
         var left = 10;
         var top = 140;
-        foreach (var (state, theme, zoom) in new[] { (good, Theme.Light, 100), (good, Theme.Dark, 125), (stale, Theme.Light, 125), (good, Theme.Light, 150), (stale, Theme.Dark, 200) })
+        foreach (var (state, theme, zoom) in new[] { (good, Theme.Dark, 50), (good, Theme.Dark, 75), (good, Theme.Dark, 125), (stale, Theme.Light, 125), (good, Theme.Light, 150), (stale, Theme.Dark, 200) })
         {
             var settings = new AppSettings(null);
             settings.SetZoom(zoom);
