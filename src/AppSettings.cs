@@ -91,7 +91,7 @@ internal sealed class AppSettings
                 intervalMinutes = Interval,
                 iconFont = Icon.Family == IconStyle.Default.Family ? null : Icon.Family,
                 iconStyle = (int)Icon.Style,
-                iconColor = IconStyle.ToHex(Icon.Color),
+                iconColor = Icon.Color == IconStyle.Default.Color ? null : IconStyle.ToHex(Icon.Color),
             }));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

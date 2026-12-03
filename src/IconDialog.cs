@@ -40,7 +40,7 @@ internal sealed class IconDialog : Form
         var colorRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
         colorRow.Controls.AddRange([_color, _hex]);
         AddRow("Color", colorRow);
-        Span(new Label { Text = "From 75%, the icon stays orange, then red from 90%. It is gray when the value is not current.", AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(3, 8, 3, 8) });
+        Span(new Label { Text = "From 75%, the icon is yellow, then red from 90%. It is gray when the value is not current.", AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(3, 8, 3, 8) });
         Span(_preview);
 
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = new Padding(0, 8, 0, 0) };

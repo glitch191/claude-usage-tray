@@ -5,7 +5,11 @@ namespace ClaudeUsageTray;
 /// <summary>Font of the icon digits, and icon color below the first threshold.</summary>
 internal sealed record IconStyle(string Family, FontStyle Style, Color Color)
 {
-    public static IconStyle Default { get; } = new(Fonts.Text, FontStyle.Bold, Theme.Light.Accent);
+    /// <summary>Yellow rather than orange, to stand out from the default color.</summary>
+    public static readonly Color Warning = Color.FromArgb(245, 197, 24);
+
+    /// <summary>The Claude color.</summary>
+    public static IconStyle Default { get; } = new(Fonts.Text, FontStyle.Bold, Color.FromArgb(217, 119, 87));
 
     public static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 

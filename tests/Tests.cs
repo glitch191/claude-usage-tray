@@ -141,7 +141,9 @@ internal static class Tests
             using (TrayGlyph.Draw(42, false, 16, custom with { Family = family })) drawn++;
         Is("every font draws", drawn, Fonts.Families.Count + 1);
         using (var blue = TrayGlyph.Draw(50, false, 32, custom)) Is("custom color", blue.GetPixel(16, 1), custom.Color);
-        using (var hot = TrayGlyph.Draw(95, false, 32, custom)) Is("threshold color", hot.GetPixel(16, 1), Theme.Light.Critical);
+        using (var hot = TrayGlyph.Draw(95, false, 32, custom)) Is("critical color", hot.GetPixel(16, 1), Theme.Light.Critical);
+        using (var warm = TrayGlyph.Draw(80, false, 32, custom)) Is("warning color", warm.GetPixel(16, 1), IconStyle.Warning);
+        Is("ink on default", IconStyle.Ink(IconStyle.Default.Color), Color.White);
         using (var dialog = new IconDialog(custom)) Is("dialog keeps choices", dialog.Result, custom);
         Is("font fallback", Fonts.Pick("No Such Font", "Segoe UI"), "Segoe UI");
         using (var font = new Font(Fonts.Label, 20, GraphicsUnit.Pixel)) Is("label font loads", font.Name, Fonts.Label);

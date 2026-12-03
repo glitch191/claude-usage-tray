@@ -30,7 +30,7 @@ internal static class TrayGlyph
     {
         // Same colors on light and dark taskbars.
         var level = Theme.Light.Level(percent, isStale);
-        var back = level == Theme.Light.Accent ? style.Color : level;
+        var back = level == Theme.Light.Accent ? style.Color : level == Theme.Light.Warning ? IconStyle.Warning : level;
         var bitmap = new Bitmap(size, size);
         using var g = Graphics.FromImage(bitmap);
         g.SmoothingMode = SmoothingMode.AntiAlias;
