@@ -35,7 +35,7 @@ jobs:
           if ($label -notmatch '^[0-9A-Za-z.+-]+$') { throw "Unsupported tag: $label" }
           $options = @()
           if ($env:TAG) { $options += "-p:Version=$($env:TAG -replace '^v', '')" }
-          dotnet publish src -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish @options
+          dotnet publish src -c Release -r win-x64 -p:RestoreLockedMode=true -o publish @options
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory out | Out-Null
           $name = "claude-usage-tray-$label-windows.exe"

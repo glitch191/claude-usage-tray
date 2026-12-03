@@ -29,6 +29,7 @@ internal static class Tests
     private static int Main(string[] args)
     {
         // Creating a Form must not capture the synchronous waits below.
+        Application.EnableVisualStyles();
         WindowsFormsSynchronizationContext.AutoInstall = false;
         var now = DateTimeOffset.Parse("2026-12-02T19:40:00-05:00");
         var r = UsageParser.Parse(Json(Real), now);
@@ -172,19 +173,33 @@ internal static class Tests
             using (var cli = new ClaudeCli(null, TimeSpan.FromMilliseconds(50)))
                 Is("timeout", cli.ReadAsync().GetAwaiter().GetResult().Status, UsageStatus.Timeout);
 
-        if (args is ["--dialog", var shot])
-            using (var dialog = new IconDialog(IconStyle.Default))
+        if (args is ["--screenshots", var folder])
+        {
+            Directory.CreateDirectory(folder);
+            var sample = new UsageState();
+            sample.Apply(UsageParser.Parse(Json(Real), now) with { At = now });
+            var settings = new AppSettings(null);
+            using (var panel = new UsagePanel(sample, settings))
             {
-                dialog.Show();
-                Application.DoEvents();
-                using var image = new Bitmap(dialog.Width, dialog.Height);
-                dialog.DrawToBitmap(image, new Rectangle(Point.Empty, dialog.Size));
-                image.Save(shot);
+                panel.ShowNear(Point.Empty);
+                Capture(panel, Path.Combine(folder, "main-view.png"));
             }
+            using var dialog = new IconDialog(IconStyle.Default);
+            dialog.Show();
+            Capture(dialog, Path.Combine(folder, "customize-icon.png"));
+        }
         if (args is ["--render", var file]) Render(file, r, now);
 
         Console.WriteLine($"{_count - _failed}/{_count} passed");
         return _failed == 0 ? 0 : 1;
+    }
+
+    private static void Capture(Form form, string file)
+    {
+        Application.DoEvents();
+        using var image = new Bitmap(form.Width, form.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size));
+        image.Save(file);
     }
 
     private static void Render(string file, UsageReading ok, DateTimeOffset now)

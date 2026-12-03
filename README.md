@@ -1,36 +1,78 @@
-# Claude Usage Tray
+# claude-usage-tray
 
-Icône Windows qui affiche l'usage de ton forfait Claude dans la zone de notification.
+A Windows tray icon that shows how much of your Claude plan you have used. It is an unofficial tool, not affiliated with Anthropic.
 
-## Prérequis
+![Panel with two rows, the 5-hour limit and the weekly limit, each with its reset time, percentage and a bar](docs/screenshots/main-view.png)
 
-- Windows 10 ou 11 et le runtime .NET 10 Desktop
-- Claude Code installé et connecté avec ton forfait : `claude auth login --claudeai`
+*The usage panel, with fictional sample data.*
 
-## Utilisation
+![Window with the font, style and color of the icon, and a preview](docs/screenshots/customize-icon.png)
 
-Lance `publish\ClaudeUsageTray.exe`. Si l'icône est cachée, ouvre le menu `^` près de l'horloge et glisse-la sur la barre des tâches.
+*Icon settings.*
 
-- **Icône** : pourcentage de la limite de 5 heures. Vert, orange dès 75 %, rouge dès 90 %, gris si la valeur est inconnue ou n'a pas pu être rafraîchie.
-- **Survol** : toutes les limites.
-- **Clic gauche** : panneau détaillé.
-- **Clic droit** : actualiser, ouvrir la page d'usage, lancer au démarrage, quitter.
+## Features
 
-Lecture toutes les 5 minutes. Avis à 75 % et à 90 %, une fois par période (de nouveau possible si l'app est relancée).
+- **Icon**: percentage of the 5-hour limit. It turns yellow from 75%, red from 90%, and gray when the value is unknown or could not be refreshed.
+- **Hover**: all limits in a tooltip.
+- **Left click**: panel with each limit, its reset time and a bar. Orange from 75%, red from 90%.
+- **Notifications**: at 75% and 90%, once per period while the app runs.
+- **Right click**: refresh, refresh interval (1 to 60 minutes, 5 by default), usage page, start with Windows, panel zoom, icon font and color, quit.
+- **Panel zoom**: 50% to 200%, 125% by default. With the panel open: Ctrl + plus, Ctrl + minus, Ctrl + wheel, and Ctrl + 0 for the default.
 
-## Fonctionnement
+## Requirements
 
-L'app exécute la commande `/usage` de Claude Code sans consommer de jetons. Elle ne lit aucun identifiant. Le texte de `/usage` peut changer avec une mise à jour de Claude Code; l'analyse se trouve dans `src/UsageParser.cs`.
+- Windows 10 or 11, 64-bit
+- [Claude Code](https://code.claude.com/docs), signed in with a Claude plan: `claude auth login --claudeai`
 
-## Compiler et tester
+The panel and icon use Anthropic Sans when it is installed, else Segoe UI. No font is included.
+
+## Download
+
+Get `claude-usage-tray-<tag>-windows.exe` from the Releases page of this repository. It needs no installation and no .NET runtime.
+
+The executable is not signed, so Windows SmartScreen may show a warning on first launch. To check the file, compare the output of this command with the `.sha256` file of the release:
 
 ```powershell
-dotnet publish src -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
-dotnet run --project tests
+Get-FileHash .\claude-usage-tray-<tag>-windows.exe -Algorithm SHA256
 ```
 
-Options de test : `--live`, `--render fichier.png`. Options de l'app : `--cli chemin`, `--timeout secondes`.
+Windows may place the icon in the hidden area: open `^` next to the clock and drag the icon to the taskbar.
 
-## Désinstaller
+## How it works
 
-Décoche « Lancer au démarrage », choisis Quitter, puis supprime ce dossier et `%LOCALAPPDATA%\ClaudeUsageTray`.
+The app runs the `/usage` command of Claude Code in the background. In tests with Claude Code 2.1.292, this command reported no tokens, no model call and no cost. Claude Code asks Anthropic for the limits over the network. The app itself reads no credentials.
+
+The output of `/usage` is text that may change with a Claude Code update. Only `src/UsageParser.cs` depends on it. If the format is not recognized, the icon turns gray and the panel says so.
+
+## Configuration
+
+There are no environment variables to set. Settings are stored in `%LOCALAPPDATA%\claude-usage-tray\settings.json`. Diagnostic options: `--cli <path to claude.exe>` and `--timeout <seconds>`.
+
+## Build and test
+
+Requires the .NET SDK version given in `global.json`.
+
+```powershell
+dotnet run --project src
+dotnet run --project tests
+dotnet publish src -c Release -r win-x64 -o publish
+```
+
+Test options: `--live` (real reading), `--render <file.png>` (zoom and theme sheet), `--screenshots <folder>` (README images).
+
+Publishing a release on GitHub starts `.github/workflows/release.yml`, which builds the executable and adds it to the release with its checksum. It can also be started by hand from the Actions tab: the result is then a workflow artifact.
+
+## Structure
+
+- `src/`: application
+- `tests/`: console test project
+- `docs/screenshots/`: README images
+- `.github/workflows/`: release workflow
+
+## Uninstall
+
+Uncheck **Start with Windows**, choose **Quit**, then delete the executable and `%LOCALAPPDATA%\claude-usage-tray`.
+
+## License
+
+[MIT](LICENSE)
