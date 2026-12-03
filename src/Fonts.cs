@@ -1,6 +1,6 @@
 namespace ClaudeUsageTray;
 
-/// <summary>Panel fonts: those of the Claude apps when installed, else the Windows font.</summary>
+/// <summary>Panel and icon fonts: those of the Claude apps when installed, else the Windows font.</summary>
 internal static class Fonts
 {
     private static readonly HashSet<string> Installed = LoadInstalled();
