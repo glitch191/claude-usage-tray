@@ -126,18 +126,18 @@ internal sealed class UsagePanel : Form
     {
         var theme = forced ?? Theme.Current;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        // No pixel fitting: it distorts the spacing of the Claude fonts.
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
         if (paint) g.Clear(theme.Back);
         using var label = new Font(Fonts.Label, S(15), GraphicsUnit.Pixel);
-        using var body = new Font(Fonts.Text, S(15), GraphicsUnit.Pixel);
-        using var small = new Font(Fonts.Text, S(13), GraphicsUnit.Pixel);
+        using var body = new Font(Fonts.Panel, S(15), GraphicsUnit.Pixel);
+        using var small = new Font(Fonts.Panel, S(13), GraphicsUnit.Pixel);
         int pad = S(16), w = S(LogicalWidth) - 2 * pad, y = pad;
-        const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-        const TextFormatFlags single = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-
         int Line(string s, Font f, Color c, int width)
         {
-            var h = TextRenderer.MeasureText(g, s, f, new Size(width, int.MaxValue), wrap).Height;
-            if (paint) TextRenderer.DrawText(g, s, f, new Rectangle(pad, y, width, h), c, wrap);
+            var h = (int)Math.Ceiling(g.MeasureString(s, f, width, StringFormat.GenericTypographic).Height);
+            using var ink = new SolidBrush(c);
+            if (paint) g.DrawString(s, f, ink, new RectangleF(pad, y, width, h + 1), StringFormat.GenericTypographic);
             return h;
         }
 
@@ -152,9 +152,10 @@ internal sealed class UsagePanel : Form
             var percent = isOver ? "n/a" : Format.Percent(limit.Percent);
             var reset = Format.Reset(limit, now);
             var details = reset.Length > 0 ? $"{reset}   {percent}" : percent;
-            var size = TextRenderer.MeasureText(g, details, body, Size.Empty, single);
-            if (paint) TextRenderer.DrawText(g, details, body, new Point(pad + w - size.Width, y), theme.Muted, single);
-            y += Math.Max(size.Height, Line(limit.LongLabel, label, theme.Text, Math.Max(S(80), w - size.Width - S(12)))) + S(6);
+            var width = Tabular(g, details, body, null, 0, 0);
+            using (var muted = new SolidBrush(theme.Muted))
+                if (paint) Tabular(g, details, body, muted, pad + w - width, y);
+            y += Math.Max(body.Height, Line(limit.LongLabel, label, theme.Text, Math.Max(S(80), w - (int)Math.Ceiling(width) - S(12)))) + S(6);
 
             if (paint)
             {
@@ -183,6 +184,28 @@ internal sealed class UsagePanel : Form
             y += Line(notice, small, theme.Text, w);
         }
         return y + pad;
+    }
+
+    /// <summary>Draws text with digits of equal width, or only measures it when brush is null.</summary>
+    private static float Tabular(Graphics g, string text, Font font, Brush? brush, float x, float y)
+    {
+        using var format = new StringFormat(StringFormat.GenericTypographic);
+        format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        float Width(string s) => g.MeasureString(s, font, PointF.Empty, format).Width;
+        var digit = Enumerable.Range(0, 10).Max(d => Width(d.ToString()));
+        var start = x;
+        for (var i = 0; i < text.Length;)
+        {
+            var end = i + 1;
+            var isDigit = char.IsAsciiDigit(text[i]);
+            while (!isDigit && end < text.Length && !char.IsAsciiDigit(text[end])) end++;
+            var part = text[i..end];
+            var natural = Width(part);
+            if (brush is not null) g.DrawString(part, font, brush, x + (isDigit ? (digit - natural) / 2 : 0), y, format);
+            x += isDigit ? digit : natural;
+            i = end;
+        }
+        return x - start;
     }
 
     protected override void Dispose(bool disposing)

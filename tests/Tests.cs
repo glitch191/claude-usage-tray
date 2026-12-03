@@ -148,7 +148,7 @@ internal static class Tests
         using (var dialog = new IconDialog(custom)) Is("dialog keeps choices", dialog.Result, custom);
         Is("font fallback", Fonts.Pick("No Such Font", "Segoe UI"), "Segoe UI");
         using (var font = new Font(Fonts.Label, 20, GraphicsUnit.Pixel)) Is("label font loads", font.Name, Fonts.Label);
-        using (var font = new Font(Fonts.Text, 20, GraphicsUnit.Pixel)) Is("text font loads", font.Name, Fonts.Text);
+        using (var font = new Font(Fonts.Panel, 20, GraphicsUnit.Pixel)) Is("text font loads", font.Name, Fonts.Panel);
         File.WriteAllText(file0, "{broken");
         Is("broken settings", new AppSettings(file0).Zoom, 125);
         File.Delete(file0);
