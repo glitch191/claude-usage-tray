@@ -7,8 +7,8 @@ internal static class Fonts
     public static IReadOnlyList<string> Families { get; } = LoadInstalled();
 
     public static string Text { get; } = Pick("Anthropic Sans Text", "Segoe UI");
-    public static string Panel { get; } = Pick("Anthropic Sans Display", "Segoe UI");
-    public static string Label { get; } = Pick("Anthropic Sans Display Medium", "Segoe UI Semibold");
+    public static string Panel { get; } = Pick("Anthropic Sans Text", "Segoe UI");
+    public static string Label { get; } = Pick("Anthropic Sans Text Medium", "Segoe UI Semibold");
 
     internal static string Pick(string preferred, string fallback)
         => Families.Contains(preferred, StringComparer.OrdinalIgnoreCase) ? preferred : fallback;
