@@ -35,6 +35,12 @@ internal sealed class TrayContext : ApplicationContext
 
         _tray = new NotifyIcon { ContextMenuStrip = _menu };
         _tray.MouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await TogglePanelAsync(); };
+        // Keeps the time left current between two readings.
+        _tray.MouseMove += (_, _) =>
+        {
+            var text = _state.Tooltip(DateTimeOffset.Now);
+            if (text != _tray.Text) _tray.Text = text;
+        };
         _settings.IconChanged += UpdateTray;
         UpdateTray();
         _tray.Visible = true;

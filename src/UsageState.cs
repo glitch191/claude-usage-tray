@@ -24,9 +24,17 @@ internal sealed class UsageState
     {
         if (Last is null) return "Reading Claude usage...";
         if (LastGood is null) return Cut(Last.Message);
-        var text = string.Join(", ", LastGood.Limits.Select(l =>
-            $"{l.ShortLabel}: {(l.ResetsAt <= now ? "n/a" : Format.Percent(l.Percent))}"));
-        return Cut(IsStale ? $"{text} (read at {Format.Time(LastGood.At)})" : text);
+        string Text(Func<UsageLimit, bool> hasDetails)
+        {
+            var lines = LastGood.Limits.Select(l => l.ResetsAt <= now ? $"{l.ShortLabel}: n/a"
+                : $"{l.ShortLabel}: {Format.Percent(l.Percent)}{(hasDetails(l) ? Format.TooltipDetail(l, now) : "")}");
+            if (IsStale) lines = lines.Append($"Read at {Format.Time(LastGood.At)}");
+            return string.Join("\n", lines);
+        }
+
+        // Windows allows 127 characters: model limits lose their details first.
+        var text = Text(_ => true);
+        return text.Length <= 127 ? text : Cut(Text(l => l.IsSession || l.ShortLabel == "Week"));
     }
 
     private static string Cut(string s) => s.Length <= 127 ? s : s[..124] + "...";
@@ -62,6 +70,15 @@ internal static class Format
     public static string Percent(double p) => p.ToString("0.#", En) + "%";
 
     public static string Time(DateTimeOffset t) => t.ToLocalTime().ToString("h:mm tt", En);
+
+    /// <summary>Time left for the 5-hour limit, date and time for the others.</summary>
+    public static string TooltipDetail(UsageLimit limit, DateTimeOffset now)
+    {
+        if (limit.ResetsAt is not { } at) return "";
+        if (!limit.IsSession) return $", resets {at.ToLocalTime().ToString("ddd, MMM d", En)}, {Time(at)}";
+        var minutes = (int)Math.Ceiling((at - now).TotalMinutes);
+        return minutes >= 60 ? $", {minutes / 60} h {minutes % 60} min left" : $", {minutes} min left";
+    }
 
     public static string Reset(UsageLimit limit, DateTimeOffset now)
     {

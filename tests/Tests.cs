@@ -65,7 +65,13 @@ internal static class Tests
         var state = new UsageState();
         Is("start", state.SessionPercent(now).HasValue, false);
         state.Apply(r);
-        Is("tooltip", state.Tooltip(now), "5 h: 30%, Week: 15%");
+        var weekReset = r.Limits[1].ResetsAt!.Value.ToLocalTime().ToString("ddd, MMM d, h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+        Is("tooltip", state.Tooltip(now), $"5 h: 30%, 3 h 50 min left\nWeek: 15%, resets {weekReset}");
+        Is("tooltip minutes", state.Tooltip(now.AddHours(3)).Split('\n')[0], "5 h: 30%, 50 min left");
+        Is("tooltip past reset", state.Tooltip(now.AddHours(4)).Split('\n')[0], "5 h: n/a");
+        var many = new UsageState();
+        many.Apply(new UsageReading(UsageStatus.Ok, [.. r.Limits, new("Current week (Opus)", 7, now.AddDays(3), null), new("Current week (Sonnet)", 8, now.AddDays(3), null)], now));
+        Is("long tooltip", many.Tooltip(now).Length <= 127 && many.Tooltip(now).EndsWith("Week (Sonnet): 8%"), true);
         state.Apply(UsageReading.Failed(UsageStatus.Timeout, now));
         Is("value kept", state.SessionPercent(now), 30d);
         Is("stale", state.IsStale, true);
