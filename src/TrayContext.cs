@@ -17,8 +17,9 @@ internal sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _menu = new();
     private readonly ToolStripMenuItem _startup = new("Start with Windows");
+    private readonly ToolStripMenuItem _interval = new("Refresh every");
     private readonly ToolStripMenuItem _zoom = new("Zoom");
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 5 * 60 * 1000 };
+    private readonly System.Windows.Forms.Timer _timer = new();
     private readonly System.Windows.Forms.Timer _first = new() { Interval = 1 };
     private Font? _menuFont;
     private DateTimeOffset _lastStart = DateTimeOffset.MinValue;
@@ -38,7 +39,8 @@ internal sealed class TrayContext : ApplicationContext
         _tray.Visible = true;
 
         _timer.Tick += async (_, _) => await ReadAsync();
-        _timer.Start();
+        _settings.IntervalChanged += RestartTimer;
+        RestartTimer();
         // Starts the first reading once the message loop runs.
         _first.Tick += async (_, _) => { _first.Stop(); await ReadAsync(); };
         _first.Start();
@@ -47,6 +49,10 @@ internal sealed class TrayContext : ApplicationContext
     private void BuildMenu()
     {
         _menu.Items.Add("Refresh", null, async (_, _) => await ReadAsync());
+        foreach (var minutes in AppSettings.Intervals)
+            _interval.DropDownItems.Add(new ToolStripMenuItem(minutes == 60 ? "1 hour" : minutes == 1 ? "1 minute" : $"{minutes} minutes",
+                null, (_, _) => _settings.SetInterval(minutes)) { Tag = minutes });
+        _menu.Items.Add(_interval);
         _menu.Items.Add("Open usage page", null, (_, _) => OpenUsagePage());
         _startup.Click += (_, _) => ToggleStartup();
         _menu.Items.Add(_startup);
@@ -62,21 +68,31 @@ internal sealed class TrayContext : ApplicationContext
         _menu.Opening += (_, _) =>
         {
             _startup.Checked = IsStartup();
+            foreach (ToolStripMenuItem item in _interval.DropDownItems) item.Checked = (int)item.Tag! == _settings.Interval;
             foreach (ToolStripMenuItem item in _zoom.DropDownItems) item.Checked = (int)item.Tag! == _settings.Zoom;
         };
         _settings.ZoomChanged += ScaleMenu;
         ScaleMenu();
     }
 
+    private void RestartTimer()
+    {
+        _timer.Stop();
+        _timer.Interval = _settings.Interval * 60_000;
+        _timer.Start();
+    }
+
     private void ScaleMenu()
     {
         var scale = _menu.DeviceDpi / 96f * _settings.Zoom / 100f;
         var old = _menuFont;
-        _menuFont = new Font("Segoe UI", 16 * scale, GraphicsUnit.Pixel);
+        _menuFont = new Font(Fonts.Text, 16 * scale, GraphicsUnit.Pixel);
         _menu.Font = _menuFont;
         _zoom.DropDown.Font = _menuFont;
+        _interval.DropDown.Font = _menuFont;
         var padding = new Padding(0, (int)(5 * scale), 0, (int)(5 * scale));
-        foreach (var item in _menu.Items.Cast<ToolStripItem>().Concat(_zoom.DropDownItems.Cast<ToolStripItem>()))
+        foreach (var item in _menu.Items.Cast<ToolStripItem>()
+                     .Concat(_zoom.DropDownItems.Cast<ToolStripItem>()).Concat(_interval.DropDownItems.Cast<ToolStripItem>()))
             if (item is ToolStripMenuItem) item.Padding = padding;
         old?.Dispose();
     }
@@ -166,6 +182,7 @@ internal sealed class TrayContext : ApplicationContext
         if (disposing)
         {
             _settings.ZoomChanged -= ScaleMenu;
+            _settings.IntervalChanged -= RestartTimer;
             _timer.Dispose();
             _first.Dispose();
             var icon = _tray.Icon;

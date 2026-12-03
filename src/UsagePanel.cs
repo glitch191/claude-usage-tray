@@ -127,9 +127,9 @@ internal sealed class UsagePanel : Form
         var theme = forced ?? Theme.Current;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         if (paint) g.Clear(theme.Back);
-        using var label = new Font("Segoe UI Semibold", S(15), GraphicsUnit.Pixel);
-        using var body = new Font("Segoe UI", S(15), GraphicsUnit.Pixel);
-        using var small = new Font("Segoe UI", S(13), GraphicsUnit.Pixel);
+        using var label = new Font(Fonts.Label, S(15), GraphicsUnit.Pixel);
+        using var body = new Font(Fonts.Text, S(15), GraphicsUnit.Pixel);
+        using var small = new Font(Fonts.Text, S(13), GraphicsUnit.Pixel);
         int pad = S(16), w = S(LogicalWidth) - 2 * pad, y = pad;
         const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
         const TextFormatFlags single = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;

@@ -116,6 +116,16 @@ internal static class Tests
         saved.SetZoom(500);
         Is("zoom limit", saved.Zoom, 200);
         Is("zoom kept", new AppSettings(file0).Zoom, 200);
+        Is("default interval", saved.Interval, 5);
+        saved.SetInterval(15);
+        saved.SetInterval(7);
+        var reloaded = new AppSettings(file0);
+        Is("interval and zoom kept", (reloaded.Interval, reloaded.Zoom), (15, 200));
+        File.WriteAllText(file0, "{\"intervalMinutes\":0,\"zoom\":\"x\"}");
+        Is("invalid values", (new AppSettings(file0).Interval, new AppSettings(file0).Zoom), (5, 125));
+        Is("font fallback", Fonts.Pick("No Such Font", "Segoe UI"), "Segoe UI");
+        using (var font = new Font(Fonts.Label, 20, GraphicsUnit.Pixel)) Is("label font loads", font.Name, Fonts.Label);
+        using (var font = new Font(Fonts.Text, 20, GraphicsUnit.Pixel)) Is("text font loads", font.Name, Fonts.Text);
         File.WriteAllText(file0, "{broken");
         Is("broken settings", new AppSettings(file0).Zoom, 125);
         File.Delete(file0);
