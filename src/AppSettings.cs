@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace ClaudeUsageTray;
 
-/// <summary>Panel zoom and refresh interval, kept between launches.</summary>
+/// <summary>Panel zoom, refresh interval and icon look, kept between launches.</summary>
 internal sealed class AppSettings
 {
     public const int DefaultZoom = 125, MinZoom = 50, MaxZoom = 200, ZoomStep = 25;
@@ -20,8 +20,11 @@ internal sealed class AppSettings
     /// <summary>Minutes between two readings.</summary>
     public int Interval { get; private set; } = DefaultInterval;
 
+    public IconStyle Icon { get; private set; } = IconStyle.Default;
+
     public event Action? ZoomChanged;
     public event Action? IntervalChanged;
+    public event Action? IconChanged;
 
     /// <param name="file">Settings file, or null to keep settings in memory.</param>
     public AppSettings(string? file)
@@ -33,6 +36,9 @@ internal sealed class AppSettings
             using var doc = JsonDocument.Parse(File.ReadAllText(file));
             if (Number(doc.RootElement, "zoom") is { } zoom) Zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
             if (Number(doc.RootElement, "intervalMinutes") is { } minutes && Intervals.Contains(minutes)) Interval = minutes;
+            var style = Number(doc.RootElement, "iconStyle") is { } n && n is >= 0 and <= 3 ? (FontStyle)n : Icon.Style;
+            Icon = new IconStyle(Word(doc.RootElement, "iconFont") ?? Icon.Family, style,
+                IconStyle.FromHex(Word(doc.RootElement, "iconColor")) ?? Icon.Color);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -57,6 +63,18 @@ internal sealed class AppSettings
         IntervalChanged?.Invoke();
     }
 
+    public void SetIcon(IconStyle icon)
+    {
+        if (icon == Icon) return;
+        Icon = icon;
+        Save();
+        IconChanged?.Invoke();
+    }
+
+    private static string? Word(JsonElement root, string name)
+        => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var e)
+            && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+
     private static int? Number(JsonElement root, string name)
         => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var e)
             && e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var value) ? value : null;
@@ -67,7 +85,14 @@ internal sealed class AppSettings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-            File.WriteAllText(_file, JsonSerializer.Serialize(new { zoom = Zoom, intervalMinutes = Interval }));
+            File.WriteAllText(_file, JsonSerializer.Serialize(new
+            {
+                zoom = Zoom,
+                intervalMinutes = Interval,
+                iconFont = Icon.Family == IconStyle.Default.Family ? null : Icon.Family,
+                iconStyle = (int)Icon.Style,
+                iconColor = IconStyle.ToHex(Icon.Color),
+            }));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -22,6 +22,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly System.Windows.Forms.Timer _first = new() { Interval = 1 };
     private DateTimeOffset _lastStart = DateTimeOffset.MinValue;
+    private IconDialog? _dialog;
     private bool _isReading;
     private bool _isClosing;
 
@@ -34,6 +35,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _tray = new NotifyIcon { ContextMenuStrip = _menu };
         _tray.MouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await TogglePanelAsync(); };
+        _settings.IconChanged += UpdateTray;
         UpdateTray();
         _tray.Visible = true;
 
@@ -61,6 +63,7 @@ internal sealed class TrayContext : ApplicationContext
             _zoom.DropDownItems.Add(new ToolStripMenuItem($"{value}%", null, (_, _) => _settings.SetZoom(value)) { Tag = value });
         }
         _menu.Items.Add(_zoom);
+        _menu.Items.Add("Customize icon...", null, (_, _) => CustomizeIcon());
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Quit", null, (_, _) => Quit());
         _menu.Opening += (_, _) =>
@@ -124,9 +127,21 @@ internal sealed class TrayContext : ApplicationContext
     {
         var now = DateTimeOffset.Now;
         var old = _tray.Icon;
-        _tray.Icon = TrayGlyph.ToIcon(_state.SessionPercent(now), _state.IsStale, SystemInformation.SmallIconSize.Width);
+        _tray.Icon = TrayGlyph.ToIcon(_state.SessionPercent(now), _state.IsStale, SystemInformation.SmallIconSize.Width, _settings.Icon);
         old?.Dispose();
         _tray.Text = _state.Tooltip(now);
+    }
+
+    private void CustomizeIcon()
+    {
+        if (_dialog is not null)
+        {
+            _dialog.Activate();
+            return;
+        }
+        using (_dialog = new IconDialog(_settings.Icon))
+            if (_dialog.ShowDialog() == DialogResult.OK && !_isClosing) _settings.SetIcon(_dialog.Result);
+        _dialog = null;
     }
 
     private static void OpenUsagePage()
@@ -163,6 +178,7 @@ internal sealed class TrayContext : ApplicationContext
         if (disposing)
         {
             _settings.IntervalChanged -= RestartTimer;
+            _settings.IconChanged -= UpdateTray;
             _timer.Dispose();
             _first.Dispose();
             var icon = _tray.Icon;

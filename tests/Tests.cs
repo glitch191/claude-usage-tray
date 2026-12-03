@@ -126,6 +126,23 @@ internal static class Tests
         Is("interval and zoom kept", (reloaded.Interval, reloaded.Zoom), (15, 200));
         File.WriteAllText(file0, "{\"intervalMinutes\":0,\"zoom\":\"x\"}");
         Is("invalid values", (new AppSettings(file0).Interval, new AppSettings(file0).Zoom), (5, 125));
+        var custom = new IconStyle("Segoe UI", FontStyle.Italic, Color.FromArgb(255, 18, 52, 86));
+        saved.SetIcon(custom);
+        Is("icon kept", new AppSettings(file0).Icon, custom);
+        saved.SetIcon(IconStyle.Default);
+        Is("icon restored", new AppSettings(file0).Icon, IconStyle.Default);
+        File.WriteAllText(file0, "{\"iconFont\":3,\"iconStyle\":99,\"iconColor\":\"red\"}");
+        Is("invalid icon", new AppSettings(file0).Icon, IconStyle.Default);
+        Is("hex", IconStyle.FromHex("#123456"), Color.FromArgb(255, 18, 52, 86));
+        Is("ink on light", IconStyle.Ink(Color.White), Color.Black);
+        Is("ink on dark", IconStyle.Ink(Color.Navy), Color.White);
+        var drawn = 0;
+        foreach (var family in Fonts.Families.Append("No Such Font"))
+            using (TrayGlyph.Draw(42, false, 16, custom with { Family = family })) drawn++;
+        Is("every font draws", drawn, Fonts.Families.Count + 1);
+        using (var blue = TrayGlyph.Draw(50, false, 32, custom)) Is("custom color", blue.GetPixel(16, 1), custom.Color);
+        using (var hot = TrayGlyph.Draw(95, false, 32, custom)) Is("threshold color", hot.GetPixel(16, 1), Theme.Light.Critical);
+        using (var dialog = new IconDialog(custom)) Is("dialog keeps choices", dialog.Result, custom);
         Is("font fallback", Fonts.Pick("No Such Font", "Segoe UI"), "Segoe UI");
         using (var font = new Font(Fonts.Label, 20, GraphicsUnit.Pixel)) Is("label font loads", font.Name, Fonts.Label);
         using (var font = new Font(Fonts.Text, 20, GraphicsUnit.Pixel)) Is("text font loads", font.Name, Fonts.Text);
@@ -153,6 +170,15 @@ internal static class Tests
             using (var cli = new ClaudeCli(null, TimeSpan.FromMilliseconds(50)))
                 Is("timeout", cli.ReadAsync().GetAwaiter().GetResult().Status, UsageStatus.Timeout);
 
+        if (args is ["--dialog", var shot])
+            using (var dialog = new IconDialog(IconStyle.Default))
+            {
+                dialog.Show();
+                Application.DoEvents();
+                using var image = new Bitmap(dialog.Width, dialog.Height);
+                dialog.DrawToBitmap(image, new Rectangle(Point.Empty, dialog.Size));
+                image.Save(shot);
+            }
         if (args is ["--render", var file]) Render(file, r, now);
 
         Console.WriteLine($"{_count - _failed}/{_count} passed");
@@ -170,7 +196,7 @@ internal static class Tests
             var x = 10;
             foreach (var p in new double?[] { 0, 7, 30, 76, 93, 100, null })
             {
-                using var icon = TrayGlyph.Draw(p, false, size);
+                using var icon = TrayGlyph.Draw(p, false, size, IconStyle.Default);
                 g.DrawImageUnscaled(icon, x, y);
                 x += 40;
             }

@@ -26,22 +26,22 @@ internal sealed record Theme(Color Back, Color Text, Color Muted, Color Track, C
 
 internal static class TrayGlyph
 {
-    public static Bitmap Draw(double? percent, bool isStale, int size)
+    public static Bitmap Draw(double? percent, bool isStale, int size, IconStyle style)
     {
+        // Same colors on light and dark taskbars.
+        var level = Theme.Light.Level(percent, isStale);
+        var back = level == Theme.Light.Accent ? style.Color : level;
         var bitmap = new Bitmap(size, size);
         using var g = Graphics.FromImage(bitmap);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        // Same colors on light and dark taskbars: white text stays readable on all of them.
-        using (var fill = new SolidBrush(Theme.Light.Level(percent, isStale)))
+        using (var fill = new SolidBrush(back))
         using (var shape = Shapes.Rounded(new RectangleF(0, 0, size, size), size / 8f))
             g.FillPath(fill, shape);
 
         // Truncated, so 100 never shows before the limit is reached.
         var text = percent is null ? "?" : Math.Min(999, Math.Floor(percent.Value)).ToString("0");
-        using var path = new GraphicsPath();
-        using var family = new FontFamily(Fonts.Text);
-        path.AddString(text, family, (int)FontStyle.Bold, 100, PointF.Empty, StringFormat.GenericTypographic);
+        using var path = Outline(text, style);
         var b = path.GetBounds();
         var scale = Math.Min(size * 0.88f / b.Width, size * 0.66f / b.Height);
         using var m = new Matrix();
@@ -49,13 +49,40 @@ internal static class TrayGlyph
         m.Scale(scale, scale);
         m.Translate(-b.X - b.Width / 2, -b.Y - b.Height / 2);
         path.Transform(m);
-        g.FillPath(Brushes.White, path);
+        using var ink = new SolidBrush(IconStyle.Ink(back));
+        g.FillPath(ink, path);
         return bitmap;
     }
 
-    public static Icon ToIcon(double? percent, bool isStale, int size)
+    private static GraphicsPath Outline(string text, IconStyle style)
     {
-        using var bitmap = Draw(percent, isStale, size);
+        // A removed font, or one without digits, falls back to the Windows font.
+        foreach (var name in new[] { style.Family, "Segoe UI" })
+        {
+            var path = new GraphicsPath();
+            try
+            {
+                using var family = new FontFamily(name);
+                var available = new[] { style.Style, FontStyle.Regular, FontStyle.Bold, FontStyle.Italic, FontStyle.Bold | FontStyle.Italic }
+                    .First(family.IsStyleAvailable);
+                path.AddString(text, family, (int)available, 100, PointF.Empty, StringFormat.GenericTypographic);
+                var b = path.GetBounds();
+                if (b.Width > 0 && b.Height > 0) return path;
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+            {
+                // Try the next font.
+            }
+            path.Dispose();
+        }
+        var blank = new GraphicsPath();
+        blank.AddRectangle(new RectangleF(0, 0, 1, 1));
+        return blank;
+    }
+
+    public static Icon ToIcon(double? percent, bool isStale, int size, IconStyle style)
+    {
+        using var bitmap = Draw(percent, isStale, size, style);
         var handle = bitmap.GetHicon();
         try
         {
