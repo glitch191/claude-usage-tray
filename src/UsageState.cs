@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace ClaudeUsageTray;
 
-/// <summary>Dernière lecture réussie et dernière erreur, sans interface.</summary>
+/// <summary>Last successful reading and last error, without any interface.</summary>
 internal sealed class UsageState
 {
     public UsageReading? LastGood { get; private set; }
@@ -16,23 +16,23 @@ internal sealed class UsageState
         if (reading.Status == UsageStatus.Ok) LastGood = reading;
     }
 
-    /// <summary>Pourcentage de 5 h, ou null s'il est inconnu ou périmé.</summary>
+    /// <summary>5-hour percentage, or null when unknown or past its reset.</summary>
     public double? SessionPercent(DateTimeOffset now)
         => LastGood?.Session is { } s && !(s.ResetsAt <= now) ? s.Percent : null;
 
     public string Tooltip(DateTimeOffset now)
     {
-        if (Last is null) return "Claude : lecture en cours…";
+        if (Last is null) return "Reading Claude usage...";
         if (LastGood is null) return Cut(Last.Message);
-        var text = string.Join(" · ", LastGood.Limits.Select(l =>
-            $"{l.ShortLabel} : {(l.ResetsAt <= now ? "?" : Format.Percent(l.Percent))}"));
-        return Cut(IsStale ? $"{text} (lu à {Format.Time(LastGood.At)})" : text);
+        var text = string.Join(", ", LastGood.Limits.Select(l =>
+            $"{l.ShortLabel}: {(l.ResetsAt <= now ? "n/a" : Format.Percent(l.Percent))}"));
+        return Cut(IsStale ? $"{text} (read at {Format.Time(LastGood.At)})" : text);
     }
 
-    private static string Cut(string s) => s.Length <= 127 ? s : s[..126] + "…";
+    private static string Cut(string s) => s.Length <= 127 ? s : s[..124] + "...";
 }
 
-/// <summary>Un avis par seuil et par période, pour chaque limite.</summary>
+/// <summary>One notice per threshold and period, for each limit.</summary>
 internal sealed class ThresholdTracker
 {
     private readonly Dictionary<string, (DateTimeOffset? Reset, int Level)> _seen = [];
@@ -57,21 +57,19 @@ internal sealed class ThresholdTracker
 
 internal static class Format
 {
-    private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-CA");
+    private static readonly CultureInfo En = CultureInfo.InvariantCulture;
 
-    public static string Percent(double p) => p.ToString("0.#", Fr) + " %";
+    public static string Percent(double p) => p.ToString("0.#", En) + "%";
 
-    public static string Time(DateTimeOffset t) => t.ToLocalTime().ToString("H' h 'mm", Fr);
+    public static string Time(DateTimeOffset t) => t.ToLocalTime().ToString("h:mm tt", En);
 
     public static string Reset(UsageLimit limit, DateTimeOffset now)
     {
-        if (limit.ResetsAt is not { } at) return limit.ResetText is null ? "" : $"Réinitialisation : {limit.ResetText}";
-        var left = at - now;
-        if (left <= TimeSpan.Zero) return "Période terminée, lecture à venir";
-        var span = left.TotalDays >= 1 ? $"{left.Days} j {left.Hours} h"
-            : left.TotalHours >= 1 ? $"{left.Hours} h {left.Minutes:00}" : $"{Math.Max(1, left.Minutes)} min";
-        var local = at.ToLocalTime();
-        var day = local.Date == now.ToLocalTime().Date ? "" : local.ToString("dddd d MMMM", Fr) + " à ";
-        return $"Réinitialisation dans {span} ({day}{Time(at)})";
+        if (limit.ResetsAt is not { } at) return limit.ResetText is null ? "" : $"Resets {limit.ResetText}";
+        if (at <= now) return "Waiting for next reading";
+        DateTimeOffset local = at.ToLocalTime(), today = now.ToLocalTime();
+        if (local.Date == today.Date) return $"Resets at {Time(at)}";
+        var day = local.Date - today.Date < TimeSpan.FromDays(7) ? "ddd" : "MMM d";
+        return $"Resets {local.ToString(day, En)} {Time(at)}";
     }
 }

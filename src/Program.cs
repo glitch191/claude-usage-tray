@@ -1,20 +1,22 @@
+using System.Globalization;
+
 namespace ClaudeUsageTray;
 
 internal static class Program
 {
-    /// <summary>Options de diagnostic : --cli chemin, --timeout secondes.</summary>
+    /// <summary>Diagnostic options: --cli path, --timeout seconds.</summary>
     [STAThread]
     private static void Main(string[] args)
     {
-        using var mutex = new Mutex(true, @"Local\ClaudeUsageTray", out var isFirst);
+        using var mutex = new Mutex(true, @"Local\claude-usage-tray", out var isFirst);
         if (!isFirst) return;
 
-        var timeout = double.TryParse(Option(args, "--timeout"), System.Globalization.CultureInfo.InvariantCulture, out var s) && s > 0
+        var timeout = double.TryParse(Option(args, "--timeout"), CultureInfo.InvariantCulture, out var s) && s > 0
             ? TimeSpan.FromSeconds(s) : TimeSpan.FromSeconds(30);
 
         ApplicationConfiguration.Initialize();
         using var cli = new ClaudeCli(Option(args, "--cli"), timeout);
-        using var context = new TrayContext(cli);
+        using var context = new TrayContext(cli, new AppSettings(Path.Combine(AppSettings.Folder, "settings.json")));
         Application.Run(context);
     }
 

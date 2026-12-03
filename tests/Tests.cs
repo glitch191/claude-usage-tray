@@ -10,7 +10,7 @@ internal static class Tests
         _count++;
         if (EqualityComparer<T>.Default.Equals(actual, expected)) return;
         _failed++;
-        Console.WriteLine($"ÉCHEC {name} : attendu <{expected}>, obtenu <{actual}>");
+        Console.WriteLine($"FAIL {name}: expected <{expected}>, got <{actual}>");
     }
 
     private static string Json(string result, bool error = false) => JsonSerializer.Serialize(new { is_error = error, result });
@@ -28,79 +28,127 @@ internal static class Tests
     [STAThread]
     private static int Main(string[] args)
     {
+        // Creating a Form must not capture the synchronous waits below.
+        WindowsFormsSynchronizationContext.AutoInstall = false;
         var now = DateTimeOffset.Parse("2026-12-02T19:40:00-05:00");
         var r = UsageParser.Parse(Json(Real), now);
-        Is("statut", r.Status, UsageStatus.Ok);
-        Is("nombre", r.Limits.Count, 2);
+        Is("status", r.Status, UsageStatus.Ok);
+        Is("count", r.Limits.Count, 2);
         Is("session", r.Session!.Percent, 30d);
-        Is("semaine", r.Limits[1].ShortLabel, "Semaine");
-        Is("reset 5 h", r.Session.ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 3, 4, 30, 0));
-        Is("reset semaine", r.Limits[1].ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 8, 4, 0, 0));
+        Is("week", r.Limits[1].ShortLabel, "Week");
+        Is("session reset", r.Session.ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 3, 4, 30, 0));
+        Is("week reset", r.Limits[1].ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 8, 4, 0, 0));
 
-        Is("non connecté", UsageParser.Parse(Json(LoggedOut), now).Status, UsageStatus.NotLoggedIn);
-        Is("sans limites", UsageParser.Parse(Json(Intro), now).Status, UsageStatus.NoLimits);
-        Is("inconnu", UsageParser.Parse(Json("bonjour"), now).Status, UsageStatus.UnknownFormat);
-        Is("erreur CLI", UsageParser.Parse(Json("x", true), now).Status, UsageStatus.CliError);
+        var localNow = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 2, 10, 0, 0)));
+        Is("labels", string.Join("|", r.Limits.Select(l => l.LongLabel)), "5-hour limit|Weekly · all models");
+        Is("reset today", Format.Reset(new("x", 1, localNow.AddHours(3.5), null), localNow), "Resets at 1:30 PM");
+        Is("reset this week", Format.Reset(new("x", 1, localNow.AddDays(5), null), localNow), "Resets Mon 10:00 AM");
+        Is("reset later", Format.Reset(new("x", 1, localNow.AddDays(7), null), localNow), "Resets Dec 9 10:00 AM");
+        Is("model label", new UsageLimit("Current week (Opus)", 1, null, null).LongLabel, "Weekly · Opus");
+        Is("signed out", UsageParser.Parse(Json(LoggedOut), now).Status, UsageStatus.NotLoggedIn);
+        Is("no limits", UsageParser.Parse(Json(Intro), now).Status, UsageStatus.NoLimits);
+        Is("unknown", UsageParser.Parse(Json("hello"), now).Status, UsageStatus.UnknownFormat);
+        Is("CLI error", UsageParser.Parse(Json("x", true), now).Status, UsageStatus.CliError);
         foreach (var bad in new[] { "", "{", "[]", "null", "{\"result\":3}" })
             Is($"JSON <{bad}>", UsageParser.Parse(bad, now).Status, UsageStatus.UnknownFormat);
 
         var week = UsageParser.Parse(Json("Current week (Opus): 7.5% used"), now);
-        Is("modèle", week.Limits[0].ShortLabel, "Semaine (Opus)");
-        Is("décimale", Format.Percent(week.Limits[0].Percent), "7,5\u00a0%");
-        Is("session absente", week.Session is null, true);
-        Is("changement d'année", UsageParser.ParseReset("Jan 2, 3am (America/Toronto)", DateTimeOffset.Parse("2026-12-30T12:00:00-05:00"))!.Value.Year, 2027);
-        Is("heure seule", UsageParser.ParseReset("1am (America/Toronto)", now)!.Value.UtcDateTime, new DateTime(2026, 12, 3, 6, 0, 0));
-        Is("fuseau inconnu", UsageParser.ParseReset("1am (Nulle/Part)", now).HasValue, false);
-        Is("texte inconnu", UsageParser.ParseReset("demain", now).HasValue, false);
+        Is("model", week.Limits[0].ShortLabel, "Week (Opus)");
+        Is("decimal", Format.Percent(week.Limits[0].Percent), "7.5%");
+        Is("no session", week.Session is null, true);
+        Is("year change", UsageParser.ParseReset("Jan 2, 3am (America/Toronto)", DateTimeOffset.Parse("2026-12-30T12:00:00-05:00"))!.Value.Year, 2027);
+        Is("time only", UsageParser.ParseReset("1am (America/Toronto)", now)!.Value.UtcDateTime, new DateTime(2026, 12, 3, 6, 0, 0));
+        Is("unknown zone", UsageParser.ParseReset("1am (No/Where)", now).HasValue, false);
+        Is("unknown text", UsageParser.ParseReset("tomorrow", now).HasValue, false);
 
         var state = new UsageState();
-        Is("départ", state.SessionPercent(now).HasValue, false);
+        Is("start", state.SessionPercent(now).HasValue, false);
         state.Apply(r);
-        Is("infobulle", state.Tooltip(now), "5 h : 30\u00a0% · Semaine : 15\u00a0%");
+        Is("tooltip", state.Tooltip(now), "5 h: 30%, Week: 15%");
         state.Apply(UsageReading.Failed(UsageStatus.Timeout, now));
-        Is("valeur conservée", state.SessionPercent(now), 30d);
-        Is("périmé", state.IsStale, true);
-        Is("période passée", state.SessionPercent(now.AddHours(5)).HasValue, false);
+        Is("value kept", state.SessionPercent(now), 30d);
+        Is("stale", state.IsStale, true);
+        Is("past period", state.SessionPercent(now.AddHours(5)).HasValue, false);
 
         var tracker = new ThresholdTracker();
         UsageReading At(double p, DateTimeOffset reset) => new(UsageStatus.Ok, [new("Current session", p, reset, null)], now);
         var end = now.AddHours(4);
         Is("74", tracker.Check(At(74.9, end)).Count, 0);
         Is("75", tracker.Check(At(75, end)).Count, 1);
-        Is("75 répété", tracker.Check(At(80, end)).Count, 0);
+        Is("75 again", tracker.Check(At(80, end)).Count, 0);
         Is("90", tracker.Check(At(90, end)).Single().Threshold, 90);
-        Is("90 répété", tracker.Check(At(95, end)).Count, 0);
-        Is("nouvelle période", tracker.Check(At(76, end.AddHours(5))).Count, 1);
+        Is("90 again", tracker.Check(At(95, end)).Count, 0);
+        Is("new period", tracker.Check(At(76, end.AddHours(5))).Count, 1);
+
+        foreach (var (w, h) in new[] { (1920, 1080), (2560, 1440), (2560, 1080), (3440, 1440), (1280, 720) })
+            foreach (var z in new[] { 100, 125, 150, 200 })
+            {
+                var settings = new AppSettings(null);
+                settings.SetZoom(z);
+                using var panel = new UsagePanel(state, settings);
+                using var bitmap = new Bitmap(1, 1);
+                using var g = Graphics.FromImage(bitmap);
+                var area = new Rectangle(0, 0, w, h - 48);
+                var size = panel.Measure(g, now);
+                var place = UsagePanel.Place(area, size, 12);
+                Is($"panel fits {w}x{h} at {z}%", area.Contains(place) && place.Size == size, true);
+            }
+
+        var keySettings = new AppSettings(null);
+        using (var panel = new UsagePanel(state, keySettings))
+        {
+            var onKeyDown = typeof(UsagePanel).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            void Press(Keys keys) => onKeyDown.Invoke(panel, [new KeyEventArgs(keys)]);
+            Press(Keys.Control | Keys.Oemplus);
+            Is("zoom in", keySettings.Zoom, 150);
+            Press(Keys.Control | Keys.OemMinus);
+            Press(Keys.Control | Keys.Subtract);
+            Is("zoom out", keySettings.Zoom, 100);
+            Press(Keys.Control | Keys.D0);
+            Is("zoom reset", keySettings.Zoom, 125);
+            Press(Keys.Oemplus);
+            Is("no zoom without Ctrl", keySettings.Zoom, 125);
+        }
+
+        var file0 = Path.Combine(Path.GetTempPath(), $"claude-usage-tray-{Guid.NewGuid():N}.json");
+        var saved = new AppSettings(file0);
+        Is("default zoom", saved.Zoom, 125);
+        saved.SetZoom(500);
+        Is("zoom limit", saved.Zoom, 200);
+        Is("zoom kept", new AppSettings(file0).Zoom, 200);
+        File.WriteAllText(file0, "{broken");
+        Is("broken settings", new AppSettings(file0).Zoom, 125);
+        File.Delete(file0);
 
         Environment.SetEnvironmentVariable("ANTHROPIC_BASE_URL", "x");
         Environment.SetEnvironmentVariable("CLAUDE_CODE_TEST", "x");
         var env = ClaudeCli.StartInfo("claude.exe").Environment;
-        Is("environnement nettoyé", env.ContainsKey("ANTHROPIC_BASE_URL") || env.ContainsKey("CLAUDE_CODE_TEST"), false);
+        Is("clean environment", env.ContainsKey("ANTHROPIC_BASE_URL") || env.ContainsKey("CLAUDE_CODE_TEST"), false);
 
-        using (var missing = new ClaudeCli(@"C:\absent\claude.exe", TimeSpan.FromSeconds(1)))
-            Is("CLI introuvable", missing.ReadAsync().GetAwaiter().GetResult().Status, UsageStatus.CliNotFound);
+        using (var missing = new ClaudeCli(@"C:\missing\claude.exe", TimeSpan.FromSeconds(1)))
+            Is("CLI not found", missing.ReadAsync().GetAwaiter().GetResult().Status, UsageStatus.CliNotFound);
 
         if (args is ["--live"])
             using (var cli = new ClaudeCli(null, TimeSpan.FromSeconds(30)))
             {
                 var live = cli.ReadAsync().GetAwaiter().GetResult();
-                Is("lecture réelle", live.Status, UsageStatus.Ok);
-                foreach (var l in live.Limits) Console.WriteLine($"{l.LongLabel} : {Format.Percent(l.Percent)} ; {Format.Reset(l, DateTimeOffset.Now)}");
+                Is("live reading", live.Status, UsageStatus.Ok);
+                foreach (var l in live.Limits) Console.WriteLine($"{l.LongLabel}: {Format.Percent(l.Percent)}; {Format.Reset(l, DateTimeOffset.Now)}");
             }
-        // Délai trop court pour le vrai CLI : il doit être arrêté.
+        // Too short for the real CLI: it must be stopped.
         if (args is ["--live"])
             using (var cli = new ClaudeCli(null, TimeSpan.FromMilliseconds(50)))
-                Is("délai dépassé", cli.ReadAsync().GetAwaiter().GetResult().Status, UsageStatus.Timeout);
+                Is("timeout", cli.ReadAsync().GetAwaiter().GetResult().Status, UsageStatus.Timeout);
 
         if (args is ["--render", var file]) Render(file, r, now);
 
-        Console.WriteLine($"{_count - _failed}/{_count} réussis");
+        Console.WriteLine($"{_count - _failed}/{_count} passed");
         return _failed == 0 ? 0 : 1;
     }
 
     private static void Render(string file, UsageReading ok, DateTimeOffset now)
     {
-        using var sheet = new Bitmap(740, 520);
+        using var sheet = new Bitmap(1600, 780);
         using var g = Graphics.FromImage(sheet);
         g.Clear(Color.Gray);
         var y = 10;
@@ -115,17 +163,30 @@ internal static class Tests
             }
             y += 40;
         }
-        var states = new[] { new UsageState(), new UsageState() };
-        states[0].Apply(new UsageReading(UsageStatus.Ok, [.. ok.Limits, new("Current week (Opus)", 92, now.AddDays(3), null)], now));
-        states[1].Apply(ok);
-        states[1].Apply(UsageReading.Failed(UsageStatus.NotLoggedIn, now));
-        for (var i = 0; i < 2; i++)
+        var good = new UsageState();
+        good.Apply(new UsageReading(UsageStatus.Ok, [.. ok.Limits, new("Current week (Opus)", 76, now.AddDays(3), null), new("Current week (Example with a long name)", 92, now.AddDays(3), null)], now));
+        var stale = new UsageState();
+        stale.Apply(ok);
+        stale.Apply(UsageReading.Failed(UsageStatus.NotLoggedIn, now));
+        var left = 10;
+        var top = 140;
+        foreach (var (state, theme, zoom) in new[] { (good, Theme.Light, 100), (good, Theme.Dark, 125), (stale, Theme.Light, 125), (good, Theme.Light, 150), (stale, Theme.Dark, 200) })
         {
-            using var panel = new UsagePanel(states[i]);
-            using var image = new Bitmap(340, 340);
-            using var pg = Graphics.FromImage(image);
-            panel.Render(pg, now, true, i == 0 ? Theme.Light : Theme.Dark);
-            g.DrawImageUnscaled(image, 10 + i * 360, 140);
+            var settings = new AppSettings(null);
+            settings.SetZoom(zoom);
+            using var panel = new UsagePanel(state, settings);
+            var measured = panel.Measure(g, now);
+            // Same buffer as a double-buffered window, so the text matches the screen.
+            using var image = new Bitmap(measured.Width, measured.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            using (var pg = Graphics.FromImage(image))
+            using (var buffer = BufferedGraphicsManager.Current.Allocate(pg, new Rectangle(Point.Empty, measured)))
+            {
+                panel.Render(buffer.Graphics, now, true, theme);
+                buffer.Render(pg);
+            }
+            if (left + measured.Width > sheet.Width) { left = 10; top += 300; }
+            g.DrawImageUnscaled(image, left, top);
+            left += measured.Width + 20;
         }
         sheet.Save(file);
     }

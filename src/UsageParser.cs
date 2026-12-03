@@ -18,12 +18,12 @@ internal sealed record UsageLimit(string Source, double Percent, DateTimeOffset?
             var m = Regex.Match(Source, @"^Current week(?: \((.+)\))?$", RegexOptions.IgnoreCase);
             if (!m.Success) return Source;
             return !m.Groups[1].Success || m.Groups[1].Value.Equals("all models", StringComparison.OrdinalIgnoreCase)
-                ? "Semaine" : $"Semaine ({m.Groups[1].Value})";
+                ? "Week" : $"Week ({m.Groups[1].Value})";
         }
     }
 
-    public string LongLabel => IsSession ? "Limite de 5 heures"
-        : ShortLabel == "Semaine" ? "Semaine, tous les modèles" : ShortLabel;
+    public string LongLabel => IsSession ? "5-hour limit"
+        : ShortLabel == "Week" ? "Weekly · all models" : ShortLabel.Replace("Week (", "Weekly · ").TrimEnd(')');
 }
 
 internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit> Limits, DateTimeOffset At)
@@ -35,16 +35,16 @@ internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit
     public string Message => Status switch
     {
         UsageStatus.Ok => "",
-        UsageStatus.NotLoggedIn => "Claude Code n'est pas connecté. Lance « claude auth login » dans un terminal.",
-        UsageStatus.CliNotFound => "claude.exe est introuvable. Installe Claude Code ou vérifie le PATH.",
-        UsageStatus.Timeout => "Claude Code n'a pas répondu à temps.",
-        UsageStatus.NoLimits => "Claude Code n'a pas fourni les limites. Nouvel essai bientôt.",
-        UsageStatus.UnknownFormat => "Réponse de Claude Code non reconnue. Le format a peut-être changé.",
-        _ => "Claude Code a signalé une erreur.",
+        UsageStatus.NotLoggedIn => "Claude Code is not signed in. Run claude auth login in a terminal.",
+        UsageStatus.CliNotFound => "claude.exe was not found. Install Claude Code or check PATH.",
+        UsageStatus.Timeout => "Claude Code did not answer in time.",
+        UsageStatus.NoLimits => "Claude Code did not return the limits. The app will retry.",
+        UsageStatus.UnknownFormat => "Unrecognized answer from Claude Code. Its format may have changed.",
+        _ => "Claude Code reported an error.",
     };
 }
 
-/// <summary>Seul fichier qui dépend du texte de « /usage ».</summary>
+/// <summary>The only file that depends on the text of /usage.</summary>
 internal static partial class UsageParser
 {
     [GeneratedRegex(@"^(?<label>[^:\r\n]+): (?<pct>\d+(?:\.\d+)?)% used(?:\s+·\s+resets (?<reset>[^\r\n]+?))?\s*$", RegexOptions.Multiline)]
@@ -83,7 +83,7 @@ internal static partial class UsageParser
 
         if (limits.Count > 0) return new UsageReading(UsageStatus.Ok, limits, now);
         if (text.Contains("using your subscription")) return UsageReading.Failed(UsageStatus.NoLimits, now);
-        // Sans compte relié, /usage ne montre que le coût de la session.
+        // Without a linked account, /usage only shows the session cost.
         return UsageReading.Failed(text.Contains("Total duration (API):") ? UsageStatus.NotLoggedIn : UsageStatus.UnknownFormat, now);
     }
 
@@ -107,7 +107,7 @@ internal static partial class UsageParser
             return At(t < today ? t.AddDays(1) : t, zone);
         }
 
-        // Sans année : retenir l'année qui place la date au plus près de maintenant.
+        // No year given: keep the one that puts the date closest to now.
         DateTime? best = null;
         foreach (var year in new[] { today.Year - 1, today.Year, today.Year + 1 })
             if (DateTime.TryParseExact($"{year} {when}", ["yyyy MMM d, h:mmtt", "yyyy MMM d, htt"],

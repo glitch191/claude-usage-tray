@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
@@ -6,19 +5,18 @@ namespace ClaudeUsageTray;
 
 internal sealed class UsagePanel : Form
 {
-    private const int LogicalWidth = 340;
+    private const int LogicalWidth = 400;
     private readonly UsageState _state;
+    private readonly AppSettings _settings;
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 15_000 };
 
     public DateTime HiddenAt { get; private set; }
 
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool IsReading { get; set; }
-
-    public UsagePanel(UsageState state)
+    public UsagePanel(UsageState state, AppSettings settings)
     {
         _state = state;
-        Text = "Usage Claude";
+        _settings = settings;
+        Text = "claude-usage-tray";
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -27,6 +25,7 @@ internal sealed class UsagePanel : Form
         KeyPreview = true;
         DoubleBuffered = true;
         _tick.Tick += (_, _) => Invalidate();
+        _settings.ZoomChanged += RefreshContent;
     }
 
     public void ShowNear(Point anchor)
@@ -51,10 +50,19 @@ internal sealed class UsagePanel : Form
     private void Fit(Rectangle area)
     {
         using var g = CreateGraphics();
-        var size = new Size(S(LogicalWidth), Render(g, DateTimeOffset.Now, false));
-        Bounds = new Rectangle(area.Right - size.Width - S(12), area.Bottom - size.Height - S(12), size.Width, size.Height);
-        int round = 2;
-        _ = DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
+        Bounds = Place(area, Measure(g, DateTimeOffset.Now), S(12));
+        int smallCorners = 3;
+        _ = DwmSetWindowAttribute(Handle, 33, ref smallCorners, sizeof(int));
+    }
+
+    /// <summary>Bottom right of the work area, never outside it.</summary>
+    internal static Rectangle Place(Rectangle area, Size size, int margin)
+    {
+        var width = Math.Min(size.Width, area.Width);
+        var height = Math.Min(size.Height, area.Height);
+        return new Rectangle(
+            Math.Max(area.Left, area.Right - width - margin),
+            Math.Max(area.Top, area.Bottom - height - margin), width, height);
     }
 
     private void Dismiss()
@@ -74,11 +82,25 @@ internal sealed class UsagePanel : Form
     {
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Escape) Dismiss();
+        if (!e.Control) return;
+        switch (e.KeyCode)
+        {
+            case Keys.Oemplus or Keys.Add: _settings.SetZoom(_settings.Zoom + AppSettings.ZoomStep); break;
+            case Keys.OemMinus or Keys.Subtract: _settings.SetZoom(_settings.Zoom - AppSettings.ZoomStep); break;
+            case Keys.D0 or Keys.NumPad0: _settings.SetZoom(AppSettings.DefaultZoom); break;
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (ModifierKeys.HasFlag(Keys.Control) && e.Delta != 0)
+            _settings.SetZoom(_settings.Zoom + Math.Sign(e.Delta) * AppSettings.ZoomStep);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // Alt+F4 masque le panneau, l'app reste active.
+        // Alt+F4 hides the panel and keeps the app running.
         if (e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
@@ -95,64 +117,81 @@ internal sealed class UsagePanel : Form
 
     protected override void OnPaint(PaintEventArgs e) => Render(e.Graphics, DateTimeOffset.Now, true);
 
-    private int S(float v) => (int)Math.Round(v * DeviceDpi / 96f);
+    private int S(float v) => (int)Math.Round(v * DeviceDpi / 96f * _settings.Zoom / 100f);
 
-    /// <summary>Dessine le contenu (ou le mesure seulement) et retourne sa hauteur.</summary>
+    internal Size Measure(Graphics g, DateTimeOffset now) => new(S(LogicalWidth), Render(g, now, false));
+
+    /// <summary>Draws the content, or only measures it, and returns its height.</summary>
     internal int Render(Graphics g, DateTimeOffset now, bool paint, Theme? forced = null)
     {
-        var theme = forced ?? (Theme.IsDark ? Theme.Dark : Theme.Light);
+        var theme = forced ?? Theme.Current;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         if (paint) g.Clear(theme.Back);
-        using var title = new Font("Segoe UI Semibold", S(16), GraphicsUnit.Pixel);
-        using var body = new Font("Segoe UI", S(14), GraphicsUnit.Pixel);
-        using var small = new Font("Segoe UI", S(12), GraphicsUnit.Pixel);
-        int pad = S(18), w = S(LogicalWidth) - 2 * pad, y = pad;
+        using var label = new Font("Segoe UI Semibold", S(15), GraphicsUnit.Pixel);
+        using var body = new Font("Segoe UI", S(15), GraphicsUnit.Pixel);
+        using var small = new Font("Segoe UI", S(13), GraphicsUnit.Pixel);
+        int pad = S(16), w = S(LogicalWidth) - 2 * pad, y = pad;
         const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        const TextFormatFlags single = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
 
-        int Line(string s, Font f, Color c, TextFormatFlags extra = 0)
+        int Line(string s, Font f, Color c, int width)
         {
-            var h = TextRenderer.MeasureText(g, s, f, new Size(w, int.MaxValue), wrap).Height;
-            if (paint) TextRenderer.DrawText(g, s, f, new Rectangle(pad, y, w, h), c, wrap | extra);
+            var h = TextRenderer.MeasureText(g, s, f, new Size(width, int.MaxValue), wrap).Height;
+            if (paint) TextRenderer.DrawText(g, s, f, new Rectangle(pad, y, width, h), c, wrap);
             return h;
         }
 
-        y += Line("Usage Claude", title, theme.Text) + S(12);
-
-        foreach (var limit in _state.LastGood?.Limits ?? [])
+        // Same rows as the Claude Code usage card: label, then reset time and percentage, then a thin bar.
+        var limits = _state.LastGood?.Limits ?? [];
+        for (var i = 0; i < limits.Count; i++)
         {
+            var limit = limits[i];
             var isOver = limit.ResetsAt <= now;
-            Line(isOver ? "?" : Format.Percent(limit.Percent), body, theme.Text, TextFormatFlags.Right);
-            y += Line(limit.LongLabel, body, theme.Text) + S(6);
+            if (i > 0) y += S(14);
+
+            var percent = isOver ? "n/a" : Format.Percent(limit.Percent);
+            var reset = Format.Reset(limit, now);
+            var details = reset.Length > 0 ? $"{reset}   {percent}" : percent;
+            var size = TextRenderer.MeasureText(g, details, body, Size.Empty, single);
+            if (paint) TextRenderer.DrawText(g, details, body, new Point(pad + w - size.Width, y), theme.Muted, single);
+            y += Math.Max(size.Height, Line(limit.LongLabel, label, theme.Text, Math.Max(S(80), w - size.Width - S(12)))) + S(6);
+
             if (paint)
             {
-                var bar = new RectangleF(pad, y, w, S(8));
+                var bar = new RectangleF(pad, y, w, S(4));
                 using var track = new SolidBrush(theme.Track);
-                using var trackShape = Shapes.Rounded(bar, S(4));
+                using var trackShape = Shapes.Rounded(bar, S(2));
                 g.FillPath(track, trackShape);
                 var part = isOver ? 0 : (float)Math.Clamp(limit.Percent / 100, 0, 1);
                 if (part > 0)
                 {
-                    using var fill = new SolidBrush(Theme.Level(limit.Percent, _state.IsStale));
-                    using var fillShape = Shapes.Rounded(bar with { Width = Math.Max(S(8), w * part) }, S(4));
+                    using var fill = new SolidBrush(theme.Level(limit.Percent, _state.IsStale));
+                    using var fillShape = Shapes.Rounded(bar with { Width = Math.Max(S(4), w * part) }, S(2));
                     g.FillPath(fill, fillShape);
                 }
             }
-            y += S(8) + S(5);
-            var reset = Format.Reset(limit, now);
-            if (reset.Length > 0) y += Line(reset, small, theme.Muted);
-            y += S(14);
+            y += S(4);
         }
 
-        if (_state.IsStale) y += Line(_state.Last!.Message, small, theme.Text) + S(8);
-        var footer = IsReading ? "Lecture en cours…"
-            : _state.LastGood is { } good ? $"Dernière lecture : {Format.Time(good.At)}" : "Aucune lecture réussie";
-        y += Line(footer, small, theme.Muted);
+        // Nothing under the bars unless there is something to report.
+        var notice = _state.IsStale
+            ? _state.LastGood is { } good ? $"{_state.Last!.Message} Last read: {Format.Time(good.At)}." : _state.Last!.Message
+            : limits.Count == 0 ? "Reading usage..." : "";
+        if (notice.Length > 0)
+        {
+            if (limits.Count > 0) y += S(12);
+            y += Line(notice, small, theme.Text, w);
+        }
         return y + pad;
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _tick.Dispose();
+        if (disposing)
+        {
+            _settings.ZoomChanged -= RefreshContent;
+            _tick.Dispose();
+        }
         base.Dispose(disposing);
     }
 

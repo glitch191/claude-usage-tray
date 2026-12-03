@@ -4,18 +4,24 @@ using Microsoft.Win32;
 
 namespace ClaudeUsageTray;
 
-internal sealed record Theme(Color Back, Color Text, Color Muted, Color Track)
+internal sealed record Theme(Color Back, Color Text, Color Muted, Color Track, Color Accent, Color Warning, Color Critical, Color Unknown)
 {
-    public static readonly Theme Light = new(Color.FromArgb(249, 249, 249), Color.FromArgb(26, 26, 26), Color.FromArgb(92, 92, 92), Color.FromArgb(222, 222, 222));
-    public static readonly Theme Dark = new(Color.FromArgb(44, 44, 44), Color.White, Color.FromArgb(190, 190, 190), Color.FromArgb(78, 78, 78));
+    public static readonly Theme Light = new(
+        Color.FromArgb(249, 249, 249), Color.FromArgb(26, 26, 26), Color.FromArgb(92, 92, 92), Color.FromArgb(222, 222, 222),
+        Color.FromArgb(32, 108, 205), Color.FromArgb(184, 104, 0), Color.FromArgb(190, 40, 40), Color.FromArgb(110, 110, 110));
 
-    public static bool IsDark => Registry.GetValue(
-        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
+    public static readonly Theme Dark = new(
+        Color.FromArgb(48, 48, 48), Color.White, Color.FromArgb(178, 178, 178), Color.FromArgb(78, 78, 78),
+        Color.FromArgb(44, 132, 246), Color.FromArgb(240, 165, 60), Color.FromArgb(240, 110, 110), Color.FromArgb(150, 150, 150));
 
-    public static Color Level(double? percent, bool isStale) => percent is null || isStale ? Color.FromArgb(110, 110, 110)
-        : percent >= 90 ? Color.FromArgb(200, 40, 40)
-        : percent >= 75 ? Color.FromArgb(240, 150, 30)
-        : Color.FromArgb(30, 132, 73);
+    public static Theme Current => Registry.GetValue(
+        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0 ? Dark : Light;
+
+    /// <summary>Accent, except past a threshold or when the value is not current.</summary>
+    public Color Level(double? percent, bool isStale) => percent is null || isStale ? Unknown
+        : percent >= 90 ? Critical
+        : percent >= 75 ? Warning
+        : Accent;
 }
 
 internal static class TrayGlyph
@@ -26,12 +32,12 @@ internal static class TrayGlyph
         using var g = Graphics.FromImage(bitmap);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        var back = Theme.Level(percent, isStale);
-        using (var fill = new SolidBrush(back))
-        using (var shape = Shapes.Rounded(new RectangleF(0, 0, size, size), size / 5f))
+        // Same colors on light and dark taskbars: white text stays readable on all of them.
+        using (var fill = new SolidBrush(Theme.Light.Level(percent, isStale)))
+        using (var shape = Shapes.Rounded(new RectangleF(0, 0, size, size), size / 8f))
             g.FillPath(fill, shape);
 
-        // Tronqué, pour ne jamais annoncer 100 avant la limite.
+        // Truncated, so 100 never shows before the limit is reached.
         var text = percent is null ? "?" : Math.Min(999, Math.Floor(percent.Value)).ToString("0");
         using var path = new GraphicsPath();
         using var family = new FontFamily("Segoe UI");
@@ -43,8 +49,7 @@ internal static class TrayGlyph
         m.Scale(scale, scale);
         m.Translate(-b.X - b.Width / 2, -b.Y - b.Height / 2);
         path.Transform(m);
-        using var ink = new SolidBrush(back.R > 220 ? Color.Black : Color.White);
-        g.FillPath(ink, path);
+        g.FillPath(Brushes.White, path);
         return bitmap;
     }
 

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace ClaudeUsageTray;
 
-/// <summary>Lance « /usage » avec le CLI officiel. Ne lit aucun identifiant.</summary>
+/// <summary>Runs /usage with the official CLI. Reads no credentials.</summary>
 internal sealed class ClaudeCli(string? overridePath, TimeSpan timeout) : IDisposable
 {
     private readonly CancellationTokenSource _closing = new();
@@ -70,7 +70,7 @@ internal sealed class ClaudeCli(string? overridePath, TimeSpan timeout) : IDispo
 
     internal static ProcessStartInfo StartInfo(string exe)
     {
-        var work = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeUsageTray");
+        var work = AppSettings.Folder;
         Directory.CreateDirectory(work);
         var info = new ProcessStartInfo(exe)
         {
@@ -86,7 +86,7 @@ internal sealed class ClaudeCli(string? overridePath, TimeSpan timeout) : IDispo
         foreach (var a in new[] { "-p", "/usage", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json" })
             info.ArgumentList.Add(a);
 
-        // Les variables d'une session Claude parente détourneraient la connexion.
+        // Variables from a parent Claude session would redirect the sign-in.
         foreach (var name in info.Environment.Keys.ToList())
             if ((name.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase) && !name.Equals("CLAUDE_CONFIG_DIR", StringComparison.OrdinalIgnoreCase))
                 || name.StartsWith("ANTHROPIC", StringComparison.OrdinalIgnoreCase))

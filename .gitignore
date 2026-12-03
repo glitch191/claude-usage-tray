@@ -1,5 +1,9 @@
 bin/
 obj/
 publish/
+out/
+tmp-screenshots/
 .vs/
+.env
+*.log
 *.user
