@@ -14,7 +14,7 @@ A Windows tray icon that shows how much of your Claude plan you have used. It is
 
 - **Icon**: percentage of the 5-hour limit. It turns yellow from 75%, red from 90%, and gray when the value is unknown or could not be refreshed.
 - **Hover**: all limits in a tooltip, with the time left for the 5-hour limit and the reset date and time for the weekly limit.
-- **Left click**: panel with each limit, its reset time and a bar. Orange from 75%, red from 90%.
+- **Left click**: refreshes the usage and opens a panel with each limit, its reset time and a bar. Orange from 75%, red from 90%.
 - **Notifications**: at 75% and 90%, once per period while the app runs.
 - **Right click**: refresh, refresh interval (1 to 60 minutes, 5 by default), usage page, start with Windows, panel zoom, icon font and color, quit.
 - **Panel zoom**: 50% to 200%, 125% by default. With the panel open: Ctrl + plus, Ctrl + minus, Ctrl + wheel, and Ctrl + 0 for the default.

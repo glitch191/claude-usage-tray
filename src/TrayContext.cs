@@ -7,7 +7,6 @@ internal sealed class TrayContext : ApplicationContext
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "claude-usage-tray";
-    private static readonly TimeSpan MinimumGap = TimeSpan.FromMinutes(1);
 
     private readonly ClaudeCli _cli;
     private readonly AppSettings _settings;
@@ -21,7 +20,6 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _zoom = new("Zoom");
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly System.Windows.Forms.Timer _first = new() { Interval = 1 };
-    private DateTimeOffset _lastStart = DateTimeOffset.MinValue;
     private IconDialog? _dialog;
     private bool _isReading;
     private bool _isClosing;
@@ -92,14 +90,14 @@ internal sealed class TrayContext : ApplicationContext
         // The click on the icon already closed the panel by taking its focus.
         if (_panel.Visible || DateTime.UtcNow - _panel.HiddenAt < TimeSpan.FromMilliseconds(300)) return;
         _panel.ShowNear(Cursor.Position);
-        if (DateTimeOffset.Now - _lastStart >= MinimumGap) await ReadAsync();
+        // Each click that opens the panel refreshes, unless a reading is running.
+        await ReadAsync();
     }
 
     private async Task ReadAsync()
     {
         if (_isReading || _isClosing) return;
         _isReading = true;
-        _lastStart = DateTimeOffset.Now;
         UsageReading reading;
         try
         {
