@@ -105,7 +105,7 @@ internal sealed class TrayContext : ApplicationContext
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            reading = UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now);
+            reading = UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now, e.Message);
         }
         _isReading = false;
         if (_isClosing) return;

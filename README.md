@@ -42,7 +42,7 @@ Windows may place the icon in the hidden area: open `^` next to the clock and dr
 
 The app runs the `/usage` command of Claude Code in the background. In tests with Claude Code 2.1.292, this command reported no tokens, no model call and no cost. Claude Code asks Anthropic for the limits over the network. The app itself reads no credentials.
 
-The output of `/usage` is text that may change with a Claude Code update. Only `src/UsageParser.cs` depends on it. If the format is not recognized, the icon turns gray and the panel says so.
+The output of `/usage` is text that may change with a Claude Code update. Only `src/UsageParser.cs` depends on it. If the format is not recognized, the icon turns gray and the panel says so. When a reading fails, the panel and the tooltip show what Claude Code answered.
 
 ## Configuration
 

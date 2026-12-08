@@ -20,9 +20,9 @@ internal sealed class ClaudeCli(string? overridePath, TimeSpan timeout) : IDispo
         {
             process.Start();
         }
-        catch (Win32Exception)
+        catch (Win32Exception e)
         {
-            return UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now);
+            return UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now, e.Message);
         }
 
         _running = process;
@@ -35,19 +35,20 @@ internal sealed class ClaudeCli(string? overridePath, TimeSpan timeout) : IDispo
             var errors = process.StandardError.ReadToEndAsync(limit.Token);
             await Task.WhenAll(output, errors, process.WaitForExitAsync(limit.Token));
             var text = await output;
-            return process.ExitCode != 0 && text.Length == 0
-                ? UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now)
-                : UsageParser.Parse(text, DateTimeOffset.Now);
+            if (process.ExitCode == 0 || text.Length > 0) return UsageParser.Parse(text, DateTimeOffset.Now);
+            var said = await errors;
+            return UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now,
+                string.IsNullOrWhiteSpace(said) ? $"exit code {process.ExitCode}" : said);
         }
         catch (OperationCanceledException)
         {
             Kill(process);
             return UsageReading.Failed(UsageStatus.Timeout, DateTimeOffset.Now);
         }
-        catch (IOException)
+        catch (IOException e)
         {
             Kill(process);
-            return UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now);
+            return UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now, e.Message);
         }
         finally
         {

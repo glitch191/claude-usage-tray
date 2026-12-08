@@ -50,6 +50,15 @@ internal static class Tests
         Is("no limits", UsageParser.Parse(Json(Intro), now).Status, UsageStatus.NoLimits);
         Is("unknown", UsageParser.Parse(Json("hello"), now).Status, UsageStatus.UnknownFormat);
         Is("CLI error", UsageParser.Parse(Json("x", true), now).Status, UsageStatus.CliError);
+        Is("CLI error detail", UsageParser.Parse(Json("API Error: 401 \u001b[31mexpired\u001b[0m\n", true), now).Message,
+            "Claude Code reported an error: API Error: 401 expired.");
+        Is("no detail", UsageReading.Failed(UsageStatus.CliError, now).Message, "Claude Code reported an error.");
+        Is("blank detail", UsageReading.Failed(UsageStatus.CliError, now, " \n ").Message, "Claude Code reported an error.");
+        Is("stderr detail", UsageReading.Failed(UsageStatus.CliError, now, "error: unknown option '--safe-mode'\n").Message,
+            "Claude Code reported an error: error: unknown option '--safe-mode'.");
+        Is("long detail", UsageReading.Failed(UsageStatus.CliError, now, new string('x', 500)).Detail!.Length, 200);
+        Is("bad JSON detail", UsageParser.Parse("not json", now).Message,
+            "Unrecognized answer from Claude Code. Its format may have changed: not json.");
         foreach (var bad in new[] { "", "{", "[]", "null", "{\"result\":3}" })
             Is($"JSON <{bad}>", UsageParser.Parse(bad, now).Status, UsageStatus.UnknownFormat);
 
@@ -166,6 +175,13 @@ internal static class Tests
 
         using (var missing = new ClaudeCli(@"C:\missing\claude.exe", TimeSpan.FromSeconds(1)))
             Is("CLI not found", missing.ReadAsync().GetAwaiter().GetResult().Status, UsageStatus.CliNotFound);
+        // where.exe rejects the arguments, prints an error and exits with code 2, like an older claude.exe.
+        using (var failing = new ClaudeCli(Path.Combine(Environment.SystemDirectory, "where.exe"), TimeSpan.FromSeconds(10)))
+        {
+            var failed = failing.ReadAsync().GetAwaiter().GetResult();
+            Is("CLI stderr status", failed.Status, UsageStatus.CliError);
+            Is("CLI stderr shown", failed.Message.StartsWith("Claude Code reported an error: ERROR: ", StringComparison.Ordinal), true);
+        }
 
         if (args is ["--live"])
             using (var cli = new ClaudeCli(null, TimeSpan.FromSeconds(30)))

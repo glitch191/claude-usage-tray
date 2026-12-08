@@ -26,13 +26,24 @@ internal sealed record UsageLimit(string Source, double Percent, DateTimeOffset?
         : ShortLabel == "Week" ? "Weekly · all models" : ShortLabel.Replace("Week (", "Weekly · ").TrimEnd(')');
 }
 
-internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit> Limits, DateTimeOffset At)
+/// <param name="Detail">What Claude Code or Windows said about a failure, shown after the message.</param>
+internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit> Limits, DateTimeOffset At, string? Detail = null)
 {
     public UsageLimit? Session => Limits.FirstOrDefault(l => l.IsSession);
 
-    public static UsageReading Failed(UsageStatus status, DateTimeOffset at) => new(status, [], at);
+    public static UsageReading Failed(UsageStatus status, DateTimeOffset at, string? detail = null) => new(status, [], at, Clean(detail));
 
-    public string Message => Status switch
+    /// <summary>One line without terminal color codes, at most 200 characters.</summary>
+    internal static string? Clean(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var line = Regex.Replace(Regex.Replace(text, @"\x1B\[[0-9;?]*[A-Za-z]", ""), @"\s+", " ").Trim().TrimEnd('.');
+        return line.Length == 0 ? null : line.Length > 200 ? line[..199] + "…" : line;
+    }
+
+    public string Message => Detail is null || Status == UsageStatus.Ok ? Summary : $"{Summary.TrimEnd('.')}: {Detail}.";
+
+    private string Summary => Status switch
     {
         UsageStatus.Ok => "",
         UsageStatus.NotLoggedIn => "Claude Code is not signed in. Run claude auth login in a terminal.",
@@ -64,12 +75,12 @@ internal static partial class UsageParser
                 || !root.TryGetProperty("result", out var result) || result.ValueKind != JsonValueKind.String)
                 return UsageReading.Failed(UsageStatus.UnknownFormat, now);
             if (root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True)
-                return UsageReading.Failed(UsageStatus.CliError, now);
+                return UsageReading.Failed(UsageStatus.CliError, now, result.GetString());
             text = result.GetString()!;
         }
         catch (JsonException)
         {
-            return UsageReading.Failed(UsageStatus.UnknownFormat, now);
+            return UsageReading.Failed(UsageStatus.UnknownFormat, now, json);
         }
 
         var limits = new List<UsageLimit>();
