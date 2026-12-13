@@ -24,17 +24,30 @@ internal sealed class UsageState
     {
         if (Last is null) return "Reading Claude usage...";
         if (LastGood is null) return Cut(Last.Message);
-        string Text(Func<UsageLimit, bool> hasDetails)
+        // One line with the percentage, then one with the reset.
+        string Text(Func<UsageLimit, bool> isMain, bool shortTitles)
         {
-            var lines = LastGood.Limits.Select(l => l.ResetsAt <= now ? $"{l.ShortLabel}: n/a"
-                : $"{l.ShortLabel}: {Format.Percent(l.Percent)}{(hasDetails(l) ? Format.TooltipDetail(l, now) : "")}");
-            if (IsStale) lines = lines.Append($"Read at {Format.Time(LastGood.At)}");
+            var lines = new List<string>();
+            foreach (var l in LastGood.Limits)
+            {
+                var title = shortTitles && !isMain(l) ? l.ShortLabel : l.TooltipLabel;
+                if (l.ResetsAt <= now)
+                {
+                    lines.Add($"{title}: n/a");
+                    continue;
+                }
+                lines.Add($"{title}: {Format.Percent(l.Percent)}");
+                if (isMain(l) && Format.TooltipReset(l, now) is { } reset) lines.Add(reset);
+            }
+            if (IsStale) lines.Add($"Read at {Format.Time(LastGood.At)}");
             return string.Join("\n", lines);
         }
 
-        // Windows allows 127 characters: model limits lose their details first.
-        var text = Text(_ => true);
-        return text.Length <= 127 ? text : Cut(Text(l => l.IsSession || l.ShortLabel == "Week"));
+        // Windows allows 127 characters: model limits lose their reset line, then their long title.
+        static bool Main(UsageLimit l) => l.IsSession || l.ShortLabel == "Week";
+        foreach (var text in new[] { Text(_ => true, false), Text(Main, false), Text(Main, true) })
+            if (text.Length <= 127) return text;
+        return Cut(Text(Main, true));
     }
 
     private static string Cut(string s) => s.Length <= 127 ? s : s[..124] + "...";
@@ -72,12 +85,12 @@ internal static class Format
     public static string Time(DateTimeOffset t) => t.ToLocalTime().ToString("h:mm tt", En);
 
     /// <summary>Time left for the 5-hour limit, date and time for the others.</summary>
-    public static string TooltipDetail(UsageLimit limit, DateTimeOffset now)
+    public static string? TooltipReset(UsageLimit limit, DateTimeOffset now)
     {
-        if (limit.ResetsAt is not { } at) return "";
-        if (!limit.IsSession) return $", resets {at.ToLocalTime().ToString("ddd, MMM d", En)}, {Time(at)}";
+        if (limit.ResetsAt is not { } at) return null;
+        if (!limit.IsSession) return $"Resets {at.ToLocalTime().ToString("ddd, MMM d", En)}, {Time(at)}";
         var minutes = (int)Math.Ceiling((at - now).TotalMinutes);
-        return minutes >= 60 ? $", {minutes / 60} h {minutes % 60} min left" : $", {minutes} min left";
+        return minutes >= 60 ? $"Resets in {minutes / 60} h {minutes % 60} min" : $"Resets in {minutes} min";
     }
 
     public static string Reset(UsageLimit limit, DateTimeOffset now)

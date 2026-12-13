@@ -22,6 +22,10 @@ internal sealed record UsageLimit(string Source, double Percent, DateTimeOffset?
         }
     }
 
+    /// <summary>Tooltip title: "5-hour limit", "Weekly limit", "Weekly limit (Opus)".</summary>
+    public string TooltipLabel => IsSession ? "5-hour limit"
+        : ShortLabel == "Week" ? "Weekly limit" : ShortLabel.StartsWith("Week (", StringComparison.Ordinal) ? "Weekly limit" + ShortLabel[4..] : Source;
+
     public string LongLabel => IsSession ? "5-hour limit"
         : ShortLabel == "Week" ? "Weekly · all models" : ShortLabel.Replace("Week (", "Weekly · ").TrimEnd(')');
 }
