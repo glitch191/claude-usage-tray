@@ -194,6 +194,14 @@ internal static class Tests
         using (var font = new Font(Fonts.Panel, 20, GraphicsUnit.Pixel)) Is("text font loads", font.Name, Fonts.Panel);
         File.WriteAllText(file0, "{broken");
         Is("broken settings", new AppSettings(file0).Zoom, 125);
+        Is("updates on by default", new AppSettings(file0).AutoUpdate, true);
+        var updates = new AppSettings(file0);
+        updates.SetAutoUpdate(false);
+        Is("updates off kept", new AppSettings(file0).AutoUpdate, false);
+        File.WriteAllText(file0, "{\"autoUpdate\":\"no\"}");
+        Is("invalid updates value", new AppSettings(file0).AutoUpdate, true);
+
+        UpdaterTests();
         File.Delete(file0);
 
         Environment.SetEnvironmentVariable("ANTHROPIC_BASE_URL", "x");
@@ -242,6 +250,100 @@ internal static class Tests
 
         Console.WriteLine($"{_count - _failed}/{_count} passed");
         return _failed == 0 ? 0 : 1;
+    }
+
+    private static string Release(string tag, string? digest, bool draft = false, bool prerelease = false, string? url = null, long size = 4)
+        => JsonSerializer.Serialize(new
+        {
+            tag_name = tag,
+            draft,
+            prerelease,
+            assets = new object[]
+            {
+                new { name = $"claude-usage-tray-{tag}-windows.exe.sha256", browser_download_url = "x", digest, size = 104 },
+                new
+                {
+                    name = $"claude-usage-tray-{tag}-windows.exe",
+                    browser_download_url = url ?? $"https://github.com/{Updater.Repository}/releases/download/{tag}/claude-usage-tray-{tag}-windows.exe",
+                    digest,
+                    size,
+                },
+            },
+        });
+
+    private static void UpdaterTests()
+    {
+        var bytes = "test"u8.ToArray();
+        var good = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        Is("tag", Updater.ParseTag("v0.1.5"), new Version(0, 1, 5));
+        Is("tag without v", Updater.ParseTag("1.2.3"), new Version(1, 2, 3));
+        Is("pre-release tag", Updater.ParseTag("v1.0.0-beta"), null);
+        Is("short tag", Updater.ParseTag("v1.0"), null);
+        Is("assembly version", Updater.Normalize(new Version(0, 1, 4, 0)), new Version(0, 1, 4));
+
+        var release = Updater.ParseRelease(Release("v0.1.5", good));
+        Is("release asset", release?.Exe.Name, "claude-usage-tray-v0.1.5-windows.exe");
+        Is("release hash", release?.Exe.Sha256, good[7..]);
+        Is("release version", release?.Version, new Version(0, 1, 5));
+        Is("upper-case hash", Updater.ParseRelease(Release("v0.1.5", good.ToUpperInvariant().Replace("SHA256", "sha256")))?.Exe.Sha256, good[7..]);
+        Is("draft", Updater.ParseRelease(Release("v0.1.5", good, draft: true)), null);
+        Is("pre-release", Updater.ParseRelease(Release("v0.1.5", good, prerelease: true)), null);
+        Is("no hash", Updater.ParseRelease(Release("v0.1.5", null)), null);
+        Is("other hash type", Updater.ParseRelease(Release("v0.1.5", "md5:" + good[7..])), null);
+        Is("other repository", Updater.ParseRelease(Release("v0.1.5", good, url: "https://github.com/someone/else/releases/download/v0.1.5/a.exe")), null);
+        Is("plain http", Updater.ParseRelease(Release("v0.1.5", good, url: $"http://github.com/{Updater.Repository}/releases/download/v0.1.5/a.exe")), null);
+        Is("no size", Updater.ParseRelease(Release("v0.1.5", good, size: 0)), null);
+        Is("bad JSON release", Updater.ParseRelease("{"), null);
+
+        using (var feed = new Updater(new FakeHandler(_ => Release("v0.1.5", good))))
+        {
+            Is("newer found", feed.CheckAsync(new Version(0, 1, 4), CancellationToken.None).GetAwaiter().GetResult()?.Tag, "v0.1.5");
+            Is("same version ignored", feed.CheckAsync(new Version(0, 1, 5), CancellationToken.None).GetAwaiter().GetResult(), null);
+            Is("no downgrade", feed.CheckAsync(new Version(0, 2, 0), CancellationToken.None).GetAwaiter().GetResult(), null);
+        }
+
+        var folder = Directory.CreateTempSubdirectory("claude-usage-tray-test-").FullName;
+        try
+        {
+            var asset = Updater.ParseRelease(Release("v0.1.5", good))!.Exe;
+            using (var ok = new Updater(new FakeHandler(_ => bytes)))
+            {
+                var file = ok.DownloadAsync(asset, folder, CancellationToken.None).GetAwaiter().GetResult();
+                Is("download content", File.ReadAllText(file), "test");
+            }
+            foreach (var (name, body) in new[] { ("wrong hash", "TEST"u8.ToArray()), ("short download", "tes"u8.ToArray()), ("long download", "tests"u8.ToArray()) })
+                using (var bad = new Updater(new FakeHandler(_ => body)))
+                {
+                    var failed = false;
+                    try { bad.DownloadAsync(asset, folder, CancellationToken.None).GetAwaiter().GetResult(); }
+                    catch (InvalidDataException) { failed = true; }
+                    Is(name + " refused", failed && !File.Exists(Path.Combine(folder, "claude-usage-tray.exe.download")), true);
+                }
+
+            var exe = Path.Combine(folder, "claude-usage-tray.exe");
+            var download = Path.Combine(folder, "claude-usage-tray.exe.download");
+            File.WriteAllText(exe, "old");
+            File.WriteAllText(download, "new");
+            File.WriteAllText(exe + ".old", "older");
+            Updater.Swap(exe, download);
+            Is("swap installs", File.ReadAllText(exe), "new");
+            Is("swap keeps old", File.ReadAllText(exe + ".old"), "old");
+            Is("swap uses download", File.Exists(download), false);
+            Directory.CreateDirectory(download);
+            var rolledBack = false;
+            try { Updater.Swap(exe, download); }
+            catch (IOException) { rolledBack = true; }
+            catch (UnauthorizedAccessException) { rolledBack = true; }
+            Is("failed swap rolls back", rolledBack && File.ReadAllText(exe) == "new", true);
+            Directory.Delete(download);
+            Updater.CleanUp(exe);
+            Is("clean up", File.Exists(exe + ".old"), false);
+            Is("dev build cannot install", Updater.CanInstall, false);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     private static void Capture(Form form, string file)
@@ -295,5 +397,16 @@ internal static class Tests
             left += measured.Width + 20;
         }
         sheet.Save(file);
+    }
+}
+
+/// <summary>Answers every request with the same body, as GitHub would.</summary>
+internal sealed class FakeHandler(Func<HttpRequestMessage, object> answer) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var body = answer(request);
+        HttpContent content = body is byte[] b ? new ByteArrayContent(b) : new StringContent((string)body);
+        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
     }
 }

@@ -16,7 +16,8 @@ A Windows tray icon that shows how much of your Claude plan you have used. It is
 - **Hover**: a tooltip with each limit on one line and its reset on the next: the time left for the 5-hour limit, the date and time for the weekly limit.
 - **Left click**: refreshes the usage and opens a panel with each limit, its reset time and a bar. Orange from 75%, red from 90%.
 - **Notifications**: at 75% and 90%, once per period while the app runs.
-- **Right click**: refresh, refresh interval (1 to 60 minutes, 5 by default), usage page, start with Windows, panel zoom, icon font and color, quit.
+- **Right click**: refresh, refresh interval (1 to 60 minutes, 5 by default), usage page, start with Windows, panel zoom, icon font and color, automatic updates, quit.
+- **Updates**: once a minute after start, then every 6 hours, the app checks the latest release of this repository. A newer version is downloaded, checked against the SHA-256 that GitHub computed for it, and installed in place under the same file name, then the app restarts and says so. Uncheck **Update automatically** in the menu to turn this off. Nothing is installed while a reading runs or the icon window is open.
 - **Panel zoom**: 50% to 200%, 125% by default. With the panel open: Ctrl + plus, Ctrl + minus, Ctrl + wheel, and Ctrl + 0 for the default.
 
 ## Requirements
@@ -40,7 +41,9 @@ Windows may place the icon in the hidden area: open `^` next to the clock and dr
 
 ## How it works
 
-The app runs the `/usage` command of Claude Code in the background. In tests with Claude Code 2.1.292, this command reported no tokens, no model call and no cost. Claude Code asks Anthropic for the limits over the network. The app itself reads no credentials.
+The app runs the `/usage` command of Claude Code in the background. In tests with Claude Code 2.1.292, this command reported no tokens, no model call and no cost. Claude Code asks Anthropic for the limits over the network. The app itself reads no credentials. For updates it also calls the public GitHub API, with no token and no personal data.
+
+Automatic updates run whatever is published as a release of this repository: protect the GitHub account that owns it with two-factor authentication. The SHA-256 check guards against a damaged or altered download, not against a release published from a stolen account. Versions before 0.1.5 do not update themselves.
 
 The output of `/usage` is text that may change with a Claude Code update. The app reads the formats of Claude Code 2.1.292 and 2.1.347. Only `src/UsageParser.cs` depends on it. If the format is not recognized, the icon turns gray and the panel says so. When a reading fails, the panel and the tooltip show what Claude Code answered.
 

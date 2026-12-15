@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace ClaudeUsageTray;
 
-/// <summary>Panel zoom, refresh interval and icon look, kept between launches.</summary>
+/// <summary>Panel zoom, refresh interval, icon look and updates, kept between launches.</summary>
 internal sealed class AppSettings
 {
     public const int DefaultZoom = 125, MinZoom = 50, MaxZoom = 200, ZoomStep = 25;
@@ -22,6 +22,9 @@ internal sealed class AppSettings
 
     public IconStyle Icon { get; private set; } = IconStyle.Default;
 
+    /// <summary>Installs newer GitHub releases by itself. On by default.</summary>
+    public bool AutoUpdate { get; private set; } = true;
+
     public event Action? ZoomChanged;
     public event Action? IntervalChanged;
     public event Action? IconChanged;
@@ -37,6 +40,8 @@ internal sealed class AppSettings
             if (Number(doc.RootElement, "zoom") is { } zoom) Zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
             if (Number(doc.RootElement, "intervalMinutes") is { } minutes && Intervals.Contains(minutes)) Interval = minutes;
             var style = Number(doc.RootElement, "iconStyle") is { } n && n is >= 0 and <= 3 ? (FontStyle)n : Icon.Style;
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("autoUpdate", out var auto)
+                && auto.ValueKind is JsonValueKind.True or JsonValueKind.False) AutoUpdate = auto.GetBoolean();
             Icon = new IconStyle(Word(doc.RootElement, "iconFont") ?? Icon.Family, style,
                 IconStyle.FromHex(Word(doc.RootElement, "iconColor")) ?? Icon.Color);
         }
@@ -71,6 +76,13 @@ internal sealed class AppSettings
         IconChanged?.Invoke();
     }
 
+    public void SetAutoUpdate(bool value)
+    {
+        if (value == AutoUpdate) return;
+        AutoUpdate = value;
+        Save();
+    }
+
     private static string? Word(JsonElement root, string name)
         => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var e)
             && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
@@ -92,6 +104,7 @@ internal sealed class AppSettings
                 iconFont = Icon.Family == IconStyle.Default.Family ? null : Icon.Family,
                 iconStyle = (int)Icon.Style,
                 iconColor = Icon.Color == IconStyle.Default.Color ? null : IconStyle.ToHex(Icon.Color),
+                autoUpdate = AutoUpdate,
             }));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

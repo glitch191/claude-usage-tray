@@ -8,7 +8,11 @@ internal sealed class TrayContext : ApplicationContext
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "claude-usage-tray";
 
+    private static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(6);
+
     private readonly ClaudeCli _cli;
+    private readonly Updater _updater;
+    private readonly CancellationTokenSource _stop = new();
     private readonly AppSettings _settings;
     private readonly UsageState _state = new();
     private readonly ThresholdTracker _thresholds = new();
@@ -18,15 +22,23 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _startup = new("Start with Windows");
     private readonly ToolStripMenuItem _interval = new("Refresh every");
     private readonly ToolStripMenuItem _zoom = new("Zoom");
+    private readonly ToolStripMenuItem _autoUpdate = new("Update automatically");
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 60_000 };
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly System.Windows.Forms.Timer _first = new() { Interval = 1 };
     private IconDialog? _dialog;
     private bool _isReading;
     private bool _isClosing;
+    private bool _isUpdating;
 
-    public TrayContext(ClaudeCli cli, AppSettings settings)
+    /// <summary>Set when an update replaced the executable: Program starts it after this context ends.</summary>
+    public string? RestartPath { get; private set; }
+
+    /// <param name="updated">True when an update just started this process.</param>
+    public TrayContext(ClaudeCli cli, AppSettings settings, Updater updater, bool updated = false)
     {
         _cli = cli;
+        _updater = updater;
         _settings = settings;
         _panel = new UsagePanel(_state, settings);
         BuildMenu();
@@ -49,6 +61,15 @@ internal sealed class TrayContext : ApplicationContext
         // Starts the first reading once the message loop runs.
         _first.Tick += async (_, _) => { _first.Stop(); await ReadAsync(); };
         _first.Start();
+
+        if (updated) _tray.ShowBalloonTip(8_000, "Claude usage", $"Updated to version {Updater.Current}.", ToolTipIcon.Info);
+        // First check one minute after start, then every 6 hours.
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = (int)UpdateEvery.TotalMilliseconds;
+            await UpdateAsync();
+        };
+        _updateTimer.Start();
     }
 
     private void BuildMenu()
@@ -68,11 +89,14 @@ internal sealed class TrayContext : ApplicationContext
         }
         _menu.Items.Add(_zoom);
         _menu.Items.Add("Customize icon...", null, (_, _) => CustomizeIcon());
+        _autoUpdate.Click += (_, _) => _settings.SetAutoUpdate(!_settings.AutoUpdate);
+        _menu.Items.Add(_autoUpdate);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Quit", null, (_, _) => Quit());
         _menu.Opening += (_, _) =>
         {
             _startup.Checked = IsStartup();
+            _autoUpdate.Checked = _settings.AutoUpdate;
             foreach (ToolStripMenuItem item in _interval.DropDownItems) item.Checked = (int)item.Tag! == _settings.Interval;
             foreach (ToolStripMenuItem item in _zoom.DropDownItems) item.Checked = (int)item.Tag! == _settings.Zoom;
         };
@@ -153,6 +177,40 @@ internal sealed class TrayContext : ApplicationContext
         using var p = Process.Start(new ProcessStartInfo("https://claude.ai/settings/usage") { UseShellExecute = true });
     }
 
+    /// <summary>Installs a newer release, then ends this process so that Program starts the new one.</summary>
+    private async Task UpdateAsync()
+    {
+        if (_isUpdating || _isClosing || !_settings.AutoUpdate || !Updater.CanInstall) return;
+        _isUpdating = true;
+        var exe = Environment.ProcessPath!;
+        string? download = null;
+        try
+        {
+            Updater.CleanUp(exe);
+            if (await _updater.CheckAsync(Updater.Current, _stop.Token) is not { } release) return;
+            download = await _updater.DownloadAsync(release.Exe, Path.GetDirectoryName(exe)!, _stop.Token);
+
+            // Never restart in the middle of a reading or with the icon dialog open.
+            for (var i = 0; i < 120 && _isReading; i++) await Task.Delay(500, _stop.Token);
+            if (_isClosing || _isReading || _dialog is not null || !_settings.AutoUpdate) return;
+
+            Updater.Swap(exe, download);
+            download = null;
+            RestartPath = exe;
+            Quit();
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or UnauthorizedAccessException
+            or InvalidDataException or OperationCanceledException)
+        {
+            // Offline, protected folder or bad download: keep this version and try again later.
+        }
+        finally
+        {
+            if (download is not null) Updater.TryDelete(download);
+            _isUpdating = false;
+        }
+    }
+
     private static string StartupCommand => $"\"{Environment.ProcessPath}\"";
 
     private static bool IsStartup()
@@ -172,6 +230,8 @@ internal sealed class TrayContext : ApplicationContext
     {
         _isClosing = true;
         _timer.Stop();
+        _updateTimer.Stop();
+        _stop.Cancel();
         _tray.Visible = false;
         _cli.Dispose();
         ExitThread();
@@ -184,6 +244,8 @@ internal sealed class TrayContext : ApplicationContext
             _settings.IntervalChanged -= RestartTimer;
             _settings.IconChanged -= UpdateTray;
             _timer.Dispose();
+            _updateTimer.Dispose();
+            _stop.Dispose();
             _first.Dispose();
             var icon = _tray.Icon;
             _tray.Dispose();
