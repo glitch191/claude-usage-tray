@@ -62,7 +62,9 @@ internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit
 /// <summary>The only file that depends on the text of /usage.</summary>
 internal static partial class UsageParser
 {
-    [GeneratedRegex(@"^(?<label>[^:\r\n]+): (?<pct>\d+(?:\.\d+)?)% used(?:\s+·\s+resets (?<reset>[^\r\n]+?))?\s*$", RegexOptions.Multiline)]
+    // Claude Code 2.1.292: "Current session: 30% used · resets Dec 2, 11:30pm (America/Toronto)".
+    // Claude Code 2.1.347 adds parts before the reset: "58% used · 1h 19m of 5h · resets ...". Any such part is skipped.
+    [GeneratedRegex(@"^(?<label>[^:\r\n]+): (?<pct>\d+(?:\.\d+)?)% used(?:\s+·\s+(?!resets )[^·\r\n]+?)*(?:\s+·\s+resets (?<reset>[^\r\n]+?))?\s*$", RegexOptions.Multiline)]
     private static partial Regex LimitLine();
 
     [GeneratedRegex(@"^(?<when>.+?)(?: \((?<zone>[^)]+)\))?$")]

@@ -23,6 +23,14 @@ internal static class Tests
         + "What's contributing to your limits usage?\nLast 7d · 524 requests · 9 sessions\n"
         + "  65% of your usage was at >150k context\n  Top skills: /plugin-authoring 63%";
 
+    // Answer of Claude Code 2.1.347, which adds the elapsed time before each reset.
+    private const string Real2347 = Intro
+        + "Current session: 58% used · 1h 19m of 5h · resets Dec 15, 4:40pm (America/Toronto)\n"
+        + "Current week (all models): 9% used · day 1 of 7 · resets Dec 21, 11pm (America/Toronto)\n\n"
+        + "What's contributing to your usage?\nApproximate · sessions on this machine only · shares overlap\n\n"
+        + "Last 24h · 16 requests · 2 sessions\n  100%  Start fresh when you switch tasks · run /clear\n"
+        + "  Top MCP servers: ccd_turn 23%\n";
+
     private const string LoggedOut = "Total cost:            $0.0000\nTotal duration (API):  0s\nUsage:                 0 input, 0 output";
 
     [STAThread]
@@ -39,6 +47,21 @@ internal static class Tests
         Is("week", r.Limits[1].ShortLabel, "Week");
         Is("session reset", r.Session.ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 3, 4, 30, 0));
         Is("week reset", r.Limits[1].ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 8, 4, 0, 0));
+
+        var later = DateTimeOffset.Parse("2026-12-15T12:58:00-05:00");
+        var n = UsageParser.Parse(Json(Real2347), later);
+        Is("2.1.347 status", n.Status, UsageStatus.Ok);
+        Is("2.1.347 count", n.Limits.Count, 2);
+        Is("2.1.347 session", n.Session!.Percent, 58d);
+        Is("2.1.347 labels", string.Join("|", n.Limits.Select(l => l.ShortLabel)), "5 h|Week");
+        Is("2.1.347 week", n.Limits[1].Percent, 9d);
+        Is("2.1.347 session reset", n.Session.ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 15, 21, 40, 0));
+        Is("2.1.347 week reset", n.Limits[1].ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 22, 4, 0, 0));
+        Is("2.1.347 reset text", n.Session.ResetText, "Dec 15, 4:40pm (America/Toronto)");
+        var noReset = UsageParser.Parse(Json("Current session: 12% used · 1h 2m of 5h\n"), later);
+        Is("extra part without reset", noReset.Session!.Percent, 12d);
+        Is("extra part without reset time", noReset.Session.ResetsAt.HasValue, false);
+        Is("two extra parts", UsageParser.Parse(Json("Current session: 4% used · a · b · resets 1am (America/Toronto)"), later).Session!.ResetText, "1am (America/Toronto)");
 
         var localNow = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 2, 10, 0, 0)));
         Is("labels", string.Join("|", r.Limits.Select(l => l.LongLabel)), "5-hour limit|Weekly · all models");
