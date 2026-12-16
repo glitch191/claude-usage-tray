@@ -17,72 +17,160 @@ internal sealed record Theme(Color Back, Color Text, Color Muted, Color Track, C
     public static Theme Current => Registry.GetValue(
         @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0 ? Dark : Light;
 
+    /// <summary>Percentages where the color changes.</summary>
+    public static readonly IReadOnlyList<double> Thresholds = [75, 90];
+
     /// <summary>Accent, except past a threshold or when the value is not current.</summary>
     public Color Level(double? percent, bool isStale) => percent is null || isStale ? Unknown
-        : percent >= 90 ? Critical
-        : percent >= 75 ? Warning
+        : percent >= Thresholds[1] ? Critical
+        : percent >= Thresholds[0] ? Warning
         : Accent;
 }
 
+/// <summary>What the icon shows: its number and its background.</summary>
+internal readonly record struct GlyphFace(string Text, Color Back);
+
 internal static class TrayGlyph
 {
-    public static Bitmap Draw(double? percent, bool isStale, int size, IconStyle style)
+    public static GlyphFace Face(double? percent, bool isStale, IconStyle style)
     {
         // Same colors on light and dark taskbars.
         var level = Theme.Light.Level(percent, isStale);
         var back = level == Theme.Light.Accent ? style.Color : level == Theme.Light.Warning ? IconStyle.Warning : level;
+        // Truncated, so 100 never shows before the limit is reached.
+        var text = percent is null ? "?" : Math.Min(999, Math.Floor(percent.Value)).ToString("0");
+        return new GlyphFace(text, back);
+    }
+
+    public static Bitmap Draw(double? percent, bool isStale, int size, IconStyle style)
+    {
+        var face = Face(percent, isStale, style);
+        return Draw(face, face, 1, size, style);
+    }
+
+    /// <summary>
+    /// A frame between two faces, <paramref name="t"/> going from 0 to 1. The background fades, and each digit
+    /// that changes rolls: up when the number rises, down when it falls. A number that gains or loses a digit rolls whole.
+    /// </summary>
+    public static Bitmap Draw(GlyphFace from, GlyphFace to, double t, int size, IconStyle style)
+    {
+        t = Math.Clamp(t, 0, 1);
+        var back = Motion.Mix(from.Back, to.Back, t);
         var bitmap = new Bitmap(size, size);
         using var g = Graphics.FromImage(bitmap);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        using (var fill = new SolidBrush(back))
-        using (var shape = Shapes.Rounded(new RectangleF(0, 0, size, size), size / 8f))
-            g.FillPath(fill, shape);
+        using var shape = Shapes.Rounded(new RectangleF(0, 0, size, size), size / 8f);
+        using (var fill = new SolidBrush(back)) g.FillPath(fill, shape);
+        g.SetClip(shape);
 
-        // Truncated, so 100 never shows before the limit is reached.
-        var text = percent is null ? "?" : Math.Min(999, Math.Floor(percent.Value)).ToString("0");
-        using var path = Outline(text, style);
-        var b = path.GetBounds();
-        var scale = Math.Min(size * 0.88f / b.Width, size * 0.66f / b.Height);
-        using var m = new Matrix();
-        m.Translate(size / 2f, size / 2f);
-        m.Scale(scale, scale);
-        m.Translate(-b.X - b.Width / 2, -b.Y - b.Height / 2);
-        path.Transform(m);
-        using var ink = new SolidBrush(IconStyle.Ink(back));
-        g.FillPath(ink, path);
+        using var ink = new SolidBrush(Motion.Mix(IconStyle.Ink(from.Back), IconStyle.Ink(to.Back), t));
+        var falls = int.TryParse(from.Text, out var a) && int.TryParse(to.Text, out var b) && b < a;
+        // The old digit leaves by one side while the new one comes in from the other.
+        var leave = (float)(t * size) * (falls ? 1 : -1);
+        var enter = leave + (falls ? -size : size);
+        var oldGlyphs = Glyphs(from.Text, style, size);
+        var newGlyphs = Glyphs(to.Text, style, size);
+        try
+        {
+            if (from.Text == to.Text || t >= 1) Fill(g, ink, newGlyphs, 0);
+            else if (t <= 0) Fill(g, ink, oldGlyphs, 0);
+            else if (from.Text.Length != to.Text.Length)
+            {
+                Fill(g, ink, oldGlyphs, leave);
+                Fill(g, ink, newGlyphs, enter);
+            }
+            else
+                for (var i = 0; i < to.Text.Length; i++)
+                {
+                    if (from.Text[i] == to.Text[i]) Fill(g, ink, [newGlyphs[i]], 0);
+                    else
+                    {
+                        Fill(g, ink, [oldGlyphs[i]], leave);
+                        Fill(g, ink, [newGlyphs[i]], enter);
+                    }
+                }
+        }
+        finally
+        {
+            foreach (var p in oldGlyphs.Concat(newGlyphs)) p.Dispose();
+        }
         return bitmap;
     }
 
-    private static GraphicsPath Outline(string text, IconStyle style)
+    private static void Fill(Graphics g, Brush ink, IEnumerable<GraphicsPath> paths, float dy)
     {
-        // A removed font, or one without digits, falls back to the Windows font.
+        var state = g.Save();
+        g.TranslateTransform(0, dy);
+        foreach (var p in paths) g.FillPath(ink, p);
+        g.Restore(state);
+    }
+
+    /// <summary>
+    /// One path per character, fitted and centered in the icon. Digits share one width, so two numbers
+    /// of the same length put their digits at the same places and an unchanged digit stays still.
+    /// </summary>
+    private static List<GraphicsPath> Glyphs(string text, IconStyle style, int size)
+    {
+        var (family, fontStyle) = Font(style);
+        using var font = new Font(family, 100, fontStyle, GraphicsUnit.Pixel);
+        using var measure = new Bitmap(1, 1);
+        using var mg = Graphics.FromImage(measure);
+        float Advance(char c) => mg.MeasureString(c.ToString(), font, PointF.Empty, StringFormat.GenericTypographic).Width;
+        var digit = "0123456789".Max(Advance);
+
+        var glyphs = new List<GraphicsPath>();
+        float x = 0;
+        foreach (var c in text)
+        {
+            var isDigit = char.IsAsciiDigit(c);
+            var advance = Advance(c);
+            var path = new GraphicsPath();
+            path.AddString(c.ToString(), family, (int)fontStyle, 100, new PointF(x + (isDigit ? (digit - advance) / 2 : 0), 0), StringFormat.GenericTypographic);
+            glyphs.Add(path);
+            x += isDigit ? digit : advance;
+        }
+
+        // Height of the digits, so every number sits on the same line.
+        using var reference = new GraphicsPath();
+        reference.AddString("0123456789" + text, family, (int)fontStyle, 100, PointF.Empty, StringFormat.GenericTypographic);
+        var r = reference.GetBounds();
+        var scale = Math.Min(size * 0.94f / Math.Max(x, 1), size * 0.66f / Math.Max(r.Height, 1));
+        using var m = new Matrix();
+        m.Translate(size / 2f, size / 2f);
+        m.Scale(scale, scale);
+        m.Translate(-x / 2, -r.Y - r.Height / 2);
+        foreach (var p in glyphs) p.Transform(m);
+        family.Dispose();
+        return glyphs;
+    }
+
+    /// <summary>The chosen font, or the Windows font when it is removed or has no digits.</summary>
+    private static (FontFamily Family, FontStyle Style) Font(IconStyle style)
+    {
         foreach (var name in new[] { style.Family, "Segoe UI" })
         {
-            var path = new GraphicsPath();
             try
             {
-                using var family = new FontFamily(name);
+                var family = new FontFamily(name);
                 var available = new[] { style.Style, FontStyle.Regular, FontStyle.Bold, FontStyle.Italic, FontStyle.Bold | FontStyle.Italic }
-                    .First(family.IsStyleAvailable);
-                path.AddString(text, family, (int)available, 100, PointF.Empty, StringFormat.GenericTypographic);
-                var b = path.GetBounds();
-                if (b.Width > 0 && b.Height > 0) return path;
+                    .FirstOrDefault(family.IsStyleAvailable, (FontStyle)(-1));
+                using var test = new GraphicsPath();
+                if (available >= 0) test.AddString("0", family, (int)available, 100, PointF.Empty, StringFormat.GenericTypographic);
+                if (available >= 0 && test.GetBounds().Height > 0) return (family, available);
+                family.Dispose();
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException)
             {
                 // Try the next font.
             }
-            path.Dispose();
         }
-        var blank = new GraphicsPath();
-        blank.AddRectangle(new RectangleF(0, 0, 1, 1));
-        return blank;
+        return (new FontFamily(System.Drawing.Text.GenericFontFamilies.SansSerif), FontStyle.Regular);
     }
 
-    public static Icon ToIcon(double? percent, bool isStale, int size, IconStyle style)
+    public static Icon ToIcon(GlyphFace from, GlyphFace to, double t, int size, IconStyle style)
     {
-        using var bitmap = Draw(percent, isStale, size, style);
+        using var bitmap = Draw(from, to, t, size, style);
         var handle = bitmap.GetHicon();
         try
         {

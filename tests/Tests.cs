@@ -202,6 +202,7 @@ internal static class Tests
         Is("invalid updates value", new AppSettings(file0).AutoUpdate, true);
 
         UpdaterTests();
+        MotionTests(now);
         File.Delete(file0);
 
         Environment.SetEnvironmentVariable("ANTHROPIC_BASE_URL", "x");
@@ -247,6 +248,7 @@ internal static class Tests
             Capture(dialog, Path.Combine(folder, "customize-icon.png"));
         }
         if (args is ["--render", var file]) Render(file, r, now);
+        if (args is ["--frames", var frames]) Frames(frames, now);
 
         Console.WriteLine($"{_count - _failed}/{_count} passed");
         return _failed == 0 ? 0 : 1;
@@ -344,6 +346,148 @@ internal static class Tests
         {
             Directory.Delete(folder, true);
         }
+    }
+
+    private static bool SamePixels(Bitmap a, Bitmap b)
+    {
+        for (var y = 0; y < a.Height; y++)
+            for (var x = 0; x < a.Width; x++)
+                if (a.GetPixel(x, y) != b.GetPixel(x, y)) return false;
+        return true;
+    }
+
+    private static void MotionTests(DateTimeOffset now)
+    {
+        Is("ease start", Motion.Ease(0), 0d);
+        Is("ease end", Motion.Ease(1), 1d);
+        Is("ease fast start", Motion.Ease(0.5) > 0.5, true);
+        Is("ease clamps", Motion.Ease(2), 1d);
+        Is("progress", Motion.Progress(100, 150, 100), 0.5);
+        Is("progress ends", Motion.Progress(100, 900, 100), 1d);
+        Is("mix", Motion.Mix(Color.Black, Color.White, 0.5), Color.FromArgb(255, 128, 128, 128));
+        _ = Motion.Enabled;
+
+        var bars = new BarMotion(200);
+        Is("unknown bar", bars.Value("a", 40, 0), 40d);
+        bars.Set("a", 40, 1000, animate: true);
+        Is("first value jumps", bars.Value("a", 40, 1000), 40d);
+        bars.Set("a", 80, 1000, animate: true);
+        Is("glide starts", bars.Value("a", 80, 1000), 40d);
+        var middle = bars.Value("a", 80, 1100);
+        Is("glide moves", middle > 60 && middle < 80, true);
+        Is("glide running", bars.IsRunning(1100), true);
+        Is("glide ends", bars.Value("a", 80, 1200), 80d);
+        Is("glide stopped", bars.IsRunning(1200), false);
+        bars.Set("a", 80, 1300, animate: true);
+        Is("same target keeps still", bars.IsRunning(1300), false);
+        bars.Set("a", 20, 1300, animate: false);
+        Is("no animation jumps", (bars.Value("a", 20, 1300), bars.IsRunning(1300)), (20d, false));
+        bars.Set("a", 60, 2000, animate: true);
+        bars.Set("a", 70, 2100, animate: true);
+        var resumed = bars.State("a", 70, 2100);
+        Is("new target starts from the shown value", resumed.From > 20 && resumed.From < 60, true);
+
+        var style = IconStyle.Default;
+        var f37 = TrayGlyph.Face(37.4, false, style);
+        var f38 = TrayGlyph.Face(38, false, style);
+        var f80 = TrayGlyph.Face(80, false, style);
+        Is("face text", (f37.Text, f80.Back), ("37", IconStyle.Warning));
+        using (var start = TrayGlyph.Draw(f37, f38, 0, 32, style))
+        using (var still = TrayGlyph.Draw(37.4, false, 32, style))
+            Is("roll starts on the old number", SamePixels(start, still), true);
+        using (var end = TrayGlyph.Draw(f37, f38, 1, 32, style))
+        using (var still = TrayGlyph.Draw(38, false, 32, style))
+            Is("roll ends on the new number", SamePixels(end, still), true);
+        using (var mid = TrayGlyph.Draw(f37, f38, 0.5, 32, style))
+        using (var a = TrayGlyph.Draw(37.4, false, 32, style))
+        using (var b = TrayGlyph.Draw(38, false, 32, style))
+        {
+            Is("roll is between", SamePixels(mid, a) || SamePixels(mid, b), false);
+            // The tens digit does not move: its column is the same at the start and halfway.
+            var still = true;
+            for (var y = 0; y < 32; y++)
+                for (var x = 0; x < 13; x++)
+                    if (mid.GetPixel(x, y) != a.GetPixel(x, y)) still = false;
+            Is("unchanged digit stays", still, true);
+        }
+        using (var fade = TrayGlyph.Draw(f37, f80, 0.5, 32, style))
+            Is("background fades", fade.GetPixel(16, 1), Motion.Mix(style.Color, IconStyle.Warning, 0.5));
+        using (var up = TrayGlyph.Draw(f37, f38, 0.3, 32, style))
+        using (var down = TrayGlyph.Draw(f38, f37, 0.3, 32, style))
+            Is("rolls up or down", SamePixels(up, down), false);
+        foreach (var (x, y) in new[] { ("9", "10"), ("99", "100"), ("?", "5"), ("5", "?") })
+            using (TrayGlyph.Draw(new GlyphFace(x, style.Color), new GlyphFace(y, style.Color), 0.5, 16, style)) { }
+        Is("length changes draw", true, true);
+
+        var light = Theme.Light;
+        Is("bar keeps its color before the threshold", UsagePanel.BarColor(light, false, 70, 58, 82), light.Accent);
+        Is("bar fades after the threshold", UsagePanel.BarColor(light, false, 78.5, 58, 82), Motion.Mix(light.Accent, light.Warning, 0.5));
+        Is("bar ends on its color", UsagePanel.BarColor(light, false, 82, 58, 82), light.Warning);
+        Is("falling bar fades below", UsagePanel.BarColor(light, false, 70, 80, 65), Motion.Mix(light.Warning, light.Accent, 0.5));
+        Is("bar crossing two thresholds", UsagePanel.BarColor(light, false, 80, 50, 95), Motion.Mix(light.Accent, light.Critical, 0.25));
+        Is("bar within one level", UsagePanel.BarColor(light, false, 30, 20, 40), light.Accent);
+
+        var state = new UsageState();
+        state.Apply(new UsageReading(UsageStatus.Ok, [new("Current session", 70, now.AddHours(2), null)], now));
+        long clock = 0;
+        using var panel = new UsagePanel(state, new AppSettings(null)) { };
+        panel.Clock = () => clock;
+        panel.Retarget(false);
+        state.Apply(new UsageReading(UsageStatus.Ok, [new("Current session", 80, now.AddHours(2), null)], now));
+        panel.Retarget(true);
+        using var image = new Bitmap(500, 200);
+        using (var g = Graphics.FromImage(image)) Is("panel draws while gliding", panel.Render(g, now, true, Theme.Light) > 0, true);
+    }
+
+    /// <summary>Frames of the icon and the panel animations, for review.</summary>
+    private static void Frames(string folder, DateTimeOffset now)
+    {
+        Directory.CreateDirectory(folder);
+        var style = IconStyle.Default;
+        var steps = new[] { 0, 0.15, 0.3, 0.45, 0.6, 0.75, 1 };
+        var cases = new[] { (37.0, 38.0), (39.0, 40.0), (74.0, 75.0), (91.0, 89.0), (99.0, 100.0) };
+        const int zoom = 4, cell = 32 * zoom + 12;
+        using (var sheet = new Bitmap(steps.Length * cell + 10, cases.Length * cell + 10))
+        {
+            using var g = Graphics.FromImage(sheet);
+            g.Clear(Color.FromArgb(32, 32, 32));
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            for (var row = 0; row < cases.Length; row++)
+                for (var col = 0; col < steps.Length; col++)
+                {
+                    using var icon = TrayGlyph.Draw(TrayGlyph.Face(cases[row].Item1, false, style), TrayGlyph.Face(cases[row].Item2, false, style),
+                        Motion.Ease(steps[col]), 32, style);
+                    g.DrawImage(icon, 10 + col * cell, 10 + row * cell, 32 * zoom, 32 * zoom);
+                }
+            sheet.Save(Path.Combine(folder, "icon-frames.png"));
+        }
+
+        var state = new UsageState();
+        state.Apply(new UsageReading(UsageStatus.Ok, [new("Current session", 58, now.AddHours(2), null), new("Current week (all models)", 9, now.AddDays(3), null)], now));
+        long clock = 0;
+        using var panel = new UsagePanel(state, new AppSettings(null));
+        panel.Clock = () => clock;
+        panel.Retarget(false);
+        state.Apply(new UsageReading(UsageStatus.Ok, [new("Current session", 82, now.AddHours(2), null), new("Current week (all models)", 11, now.AddDays(3), null)], now));
+        panel.Retarget(true);
+        using var probe = new Bitmap(1, 1);
+        Size size;
+        using (var pg = Graphics.FromImage(probe)) size = panel.Measure(pg, now);
+        var times = new long[] { 0, 50, 100, 150, 250 };
+        using var strip = new Bitmap(size.Width, size.Height * times.Length + 4 * (times.Length - 1));
+        using (var sg = Graphics.FromImage(strip))
+        {
+            sg.Clear(Color.Gray);
+            for (var i = 0; i < times.Length; i++)
+            {
+                clock = times[i];
+                using var image = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                using (var ig = Graphics.FromImage(image)) panel.Render(ig, now, true, Theme.Dark);
+                sg.DrawImageUnscaled(image, 0, i * (size.Height + 4));
+            }
+        }
+        strip.Save(Path.Combine(folder, "panel-frames.png"));
     }
 
     private static void Capture(Form form, string file)

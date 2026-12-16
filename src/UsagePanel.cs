@@ -9,6 +9,11 @@ internal sealed class UsagePanel : Form
     private readonly UsageState _state;
     private readonly AppSettings _settings;
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 15_000 };
+    private readonly System.Windows.Forms.Timer _frame = new() { Interval = 15 };
+    private readonly BarMotion _bars = new(250);
+
+    /// <summary>Animation clock, replaced in tests.</summary>
+    internal Func<long> Clock = () => Motion.Now;
 
     public DateTime HiddenAt { get; private set; }
 
@@ -25,6 +30,11 @@ internal sealed class UsagePanel : Form
         KeyPreview = true;
         DoubleBuffered = true;
         _tick.Tick += (_, _) => Invalidate();
+        _frame.Tick += (_, _) =>
+        {
+            Invalidate();
+            if (!_bars.IsRunning(Clock())) _frame.Stop();
+        };
         _settings.ZoomChanged += RefreshContent;
     }
 
@@ -42,9 +52,20 @@ internal sealed class UsagePanel : Form
 
     public void RefreshContent()
     {
+        // A change made while the panel is hidden shows at once.
+        Retarget(Visible && Motion.Enabled);
         if (!Visible) return;
         Fit(Screen.FromControl(this).WorkingArea);
         Invalidate();
+        if (_bars.IsRunning(Clock())) _frame.Start();
+    }
+
+    /// <summary>Points each bar at the latest reading.</summary>
+    internal void Retarget(bool animate)
+    {
+        var now = Clock();
+        foreach (var limit in _state.LastGood?.Limits ?? [])
+            _bars.Set(limit.Source, limit.Percent, now, animate);
     }
 
     private void Fit(Rectangle area)
@@ -68,6 +89,7 @@ internal sealed class UsagePanel : Form
     private void Dismiss()
     {
         _tick.Stop();
+        _frame.Stop();
         HiddenAt = DateTime.UtcNow;
         Hide();
     }
@@ -143,13 +165,16 @@ internal sealed class UsagePanel : Form
 
         // Same rows as the Claude Code usage card: label, then reset time and percentage, then a thin bar.
         var limits = _state.LastGood?.Limits ?? [];
+        var clock = Clock();
         for (var i = 0; i < limits.Count; i++)
         {
             var limit = limits[i];
             var isOver = limit.ResetsAt <= now;
             if (i > 0) y += S(14);
 
-            var percent = isOver ? "n/a" : Format.Percent(limit.Percent);
+            // While a bar glides, its percentage counts in whole numbers.
+            var bar = _bars.State(limit.Source, limit.Percent, clock);
+            var percent = isOver ? "n/a" : Format.Percent(bar.T < 1 ? Math.Round(bar.Value) : limit.Percent);
             var reset = Format.Reset(limit, now);
             var details = reset.Length > 0 ? $"{reset}   {percent}" : percent;
             var width = Tabular(g, details, body, null, 0, 0);
@@ -159,15 +184,15 @@ internal sealed class UsagePanel : Form
 
             if (paint)
             {
-                var bar = new RectangleF(pad, y, w, S(4));
+                var box = new RectangleF(pad, y, w, S(4));
                 using var track = new SolidBrush(theme.Track);
-                using var trackShape = Shapes.Rounded(bar, S(2));
+                using var trackShape = Shapes.Rounded(box, S(2));
                 g.FillPath(track, trackShape);
-                var part = isOver ? 0 : (float)Math.Clamp(limit.Percent / 100, 0, 1);
+                var part = isOver ? 0 : (float)Math.Clamp(bar.Value / 100, 0, 1);
                 if (part > 0)
                 {
-                    using var fill = new SolidBrush(theme.Level(limit.Percent, _state.IsStale));
-                    using var fillShape = Shapes.Rounded(bar with { Width = Math.Max(S(4), w * part) }, S(2));
+                    using var fill = new SolidBrush(BarColor(theme, _state.IsStale, bar.Value, bar.From, bar.To));
+                    using var fillShape = Shapes.Rounded(box with { Width = Math.Max(S(4), w * part) }, S(2));
                     g.FillPath(fill, fillShape);
                 }
             }
@@ -184,6 +209,19 @@ internal sealed class UsagePanel : Form
             y += Line(notice, small, theme.Text, w);
         }
         return y + pad;
+    }
+
+    /// <summary>
+    /// The color of a gliding bar: it keeps its color until it crosses a threshold,
+    /// then fades to the new one by the time it stops.
+    /// </summary>
+    internal static Color BarColor(Theme theme, bool isStale, double value, double from, double to)
+    {
+        var start = theme.Level(from, isStale);
+        var end = theme.Level(to, isStale);
+        if (start == end || value == to) return end;
+        var edge = to > from ? Theme.Thresholds.First(x => x > from) : Theme.Thresholds.Last(x => x <= from);
+        return Motion.Mix(start, end, to == edge ? 1 : (value - edge) / (to - edge));
     }
 
     /// <summary>Draws text with digits of equal width, or only measures it when brush is null.</summary>
@@ -214,6 +252,7 @@ internal sealed class UsagePanel : Form
         {
             _settings.ZoomChanged -= RefreshContent;
             _tick.Dispose();
+            _frame.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -9,6 +9,7 @@ internal sealed class TrayContext : ApplicationContext
     private const string RunName = "claude-usage-tray";
 
     private static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(6);
+    private const int IconDuration = 350;
 
     private readonly ClaudeCli _cli;
     private readonly Updater _updater;
@@ -22,6 +23,10 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _startup = new("Start with Windows");
     private readonly ToolStripMenuItem _interval = new("Refresh every");
     private readonly ToolStripMenuItem _zoom = new("Zoom");
+    private readonly System.Windows.Forms.Timer _iconFrame = new() { Interval = 33 };
+    private GlyphFace? _face;
+    private GlyphFace _faceFrom;
+    private long _faceStart;
     private readonly ToolStripMenuItem _autoUpdate = new("Update automatically");
     private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 60_000 };
     private readonly System.Windows.Forms.Timer _timer = new();
@@ -51,7 +56,8 @@ internal sealed class TrayContext : ApplicationContext
             var text = _state.Tooltip(DateTimeOffset.Now);
             if (text != _tray.Text) _tray.Text = text;
         };
-        _settings.IconChanged += UpdateTray;
+        _settings.IconChanged += RestyleTray;
+        _iconFrame.Tick += (_, _) => ShowIconFrame();
         UpdateTray();
         _tray.Visible = true;
 
@@ -151,13 +157,32 @@ internal sealed class TrayContext : ApplicationContext
             notices.Any(n => n.Threshold >= 90) ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
 
-    private void UpdateTray()
+    /// <summary>A new font or color shows at once.</summary>
+    private void RestyleTray() => UpdateTray(animate: false, force: true);
+
+    private void UpdateTray(bool animate = true, bool force = false)
     {
         var now = DateTimeOffset.Now;
-        var old = _tray.Icon;
-        _tray.Icon = TrayGlyph.ToIcon(_state.SessionPercent(now), _state.IsStale, SystemInformation.SmallIconSize.Width, _settings.Icon);
-        old?.Dispose();
         _tray.Text = _state.Tooltip(now);
+        var face = TrayGlyph.Face(_state.SessionPercent(now), _state.IsStale, _settings.Icon);
+        if (face == _face && !force) return;
+
+        // A change during a roll starts from the number it was rolling to.
+        _faceFrom = animate && Motion.Enabled && _face is { } shown ? shown : face;
+        _face = face;
+        _faceStart = Motion.Now;
+        ShowIconFrame();
+        if (_faceFrom != face) _iconFrame.Start();
+    }
+
+    private void ShowIconFrame()
+    {
+        if (_face is not { } face) return;
+        var t = Motion.Progress(_faceStart, Motion.Now, IconDuration);
+        if (t >= 1) _iconFrame.Stop();
+        var old = _tray.Icon;
+        _tray.Icon = TrayGlyph.ToIcon(_faceFrom, face, Motion.Ease(t), SystemInformation.SmallIconSize.Width, _settings.Icon);
+        old?.Dispose();
     }
 
     private void CustomizeIcon()
@@ -231,6 +256,7 @@ internal sealed class TrayContext : ApplicationContext
         _isClosing = true;
         _timer.Stop();
         _updateTimer.Stop();
+        _iconFrame.Stop();
         _stop.Cancel();
         _tray.Visible = false;
         _cli.Dispose();
@@ -242,7 +268,8 @@ internal sealed class TrayContext : ApplicationContext
         if (disposing)
         {
             _settings.IntervalChanged -= RestartTimer;
-            _settings.IconChanged -= UpdateTray;
+            _settings.IconChanged -= RestyleTray;
+            _iconFrame.Dispose();
             _timer.Dispose();
             _updateTimer.Dispose();
             _stop.Dispose();
