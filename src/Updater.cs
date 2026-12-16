@@ -81,13 +81,16 @@ internal sealed class Updater(HttpMessageHandler? handler = null) : IDisposable
 
     /// <summary>The latest release when it is newer than <paramref name="current"/>, else null.</summary>
     public async Task<ReleaseInfo?> CheckAsync(Version current, CancellationToken token)
+        => await LatestAsync(token) is { } release && release.Version > Normalize(current) ? release : null;
+
+    /// <summary>The latest release, or null when it has no executable that can be installed.</summary>
+    public async Task<ReleaseInfo?> LatestAsync(CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Latest);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         using var response = await _http.SendAsync(request, token);
         response.EnsureSuccessStatusCode();
-        var release = ParseRelease(await response.Content.ReadAsStringAsync(token));
-        return release is not null && release.Version > Normalize(current) ? release : null;
+        return ParseRelease(await response.Content.ReadAsStringAsync(token));
     }
 
     /// <summary>Downloads into <paramref name="folder"/> and checks size and SHA-256; leaves no file behind on failure.</summary>

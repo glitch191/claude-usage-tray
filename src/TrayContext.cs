@@ -86,6 +86,7 @@ internal sealed class TrayContext : ApplicationContext
                 null, (_, _) => _settings.SetInterval(minutes)) { Tag = minutes });
         _menu.Items.Add(_interval);
         _menu.Items.Add("Open usage page", null, (_, _) => OpenUsagePage());
+        _menu.Items.Add("Open log", null, (_, _) => OpenLog());
         _startup.Click += (_, _) => ToggleStartup();
         _menu.Items.Add(_startup);
         for (var z = AppSettings.MinZoom; z <= AppSettings.MaxZoom; z += AppSettings.ZoomStep)
@@ -128,6 +129,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (_isReading || _isClosing) return;
         _isReading = true;
+        var clock = Stopwatch.StartNew();
         UsageReading reading;
         try
         {
@@ -138,12 +140,22 @@ internal sealed class TrayContext : ApplicationContext
             reading = UsageReading.Failed(UsageStatus.CliError, DateTimeOffset.Now, e.Message);
         }
         _isReading = false;
+        Log.Write(Describe(reading, clock.Elapsed));
         if (_isClosing) return;
 
         _state.Apply(reading);
         _panel.RefreshContent();
         UpdateTray();
         Notify(reading);
+    }
+
+    /// <summary>Percentages or the reason of the failure, never the raw output of Claude Code.</summary>
+    internal static string Describe(UsageReading reading, TimeSpan took)
+    {
+        var seconds = took.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        return reading.Status == UsageStatus.Ok
+            ? $"Reading in {seconds} s: {string.Join(", ", reading.Limits.Select(l => $"{l.LongLabel} {Format.Percent(l.Percent)}"))}."
+            : $"Reading failed in {seconds} s: {reading.Message}";
     }
 
     private void Notify(UsageReading reading)
@@ -205,22 +217,49 @@ internal sealed class TrayContext : ApplicationContext
     /// <summary>Installs a newer release, then ends this process so that Program starts the new one.</summary>
     private async Task UpdateAsync()
     {
-        if (_isUpdating || _isClosing || !_settings.AutoUpdate || !Updater.CanInstall) return;
+        if (_isUpdating || _isClosing) return;
+        if (!_settings.AutoUpdate)
+        {
+            Log.Write("Update check skipped: automatic updates are off.");
+            return;
+        }
+        if (!Updater.CanInstall)
+        {
+            Log.Write("Update check skipped: this is not a published single-file build.");
+            return;
+        }
         _isUpdating = true;
         var exe = Environment.ProcessPath!;
         string? download = null;
         try
         {
             Updater.CleanUp(exe);
-            if (await _updater.CheckAsync(Updater.Current, _stop.Token) is not { } release) return;
-            download = await _updater.DownloadAsync(release.Exe, Path.GetDirectoryName(exe)!, _stop.Token);
+            var latest = await _updater.LatestAsync(_stop.Token);
+            if (latest is null)
+            {
+                Log.Write($"Update check: version {Updater.Current}, the latest release has no executable to install.");
+                return;
+            }
+            if (latest.Version <= Updater.Current)
+            {
+                Log.Write($"Update check: version {Updater.Current} is up to date (latest release {latest.Tag}).");
+                return;
+            }
+            Log.Write($"Update check: {latest.Tag} is newer than {Updater.Current}, downloading.");
+            download = await _updater.DownloadAsync(latest.Exe, Path.GetDirectoryName(exe)!, _stop.Token);
+            Log.Write($"Downloaded {latest.Exe.Name}, size and SHA-256 match the release.");
 
             // Never restart in the middle of a reading or with the icon dialog open.
             for (var i = 0; i < 120 && _isReading; i++) await Task.Delay(500, _stop.Token);
-            if (_isClosing || _isReading || _dialog is not null || !_settings.AutoUpdate) return;
+            if (_isClosing || _isReading || _dialog is not null || !_settings.AutoUpdate)
+            {
+                Log.Write("Update postponed: a reading was running, the icon window was open or updates were turned off.");
+                return;
+            }
 
             Updater.Swap(exe, download);
             download = null;
+            Log.Write($"Installed {latest.Tag}, restarting.");
             RestartPath = exe;
             Quit();
         }
@@ -228,11 +267,26 @@ internal sealed class TrayContext : ApplicationContext
             or InvalidDataException or OperationCanceledException)
         {
             // Offline, protected folder or bad download: keep this version and try again later.
+            Log.Write($"Update failed, retrying in 6 hours: {e.GetType().Name}: {e.Message}");
         }
         finally
         {
             if (download is not null) Updater.TryDelete(download);
             _isUpdating = false;
+        }
+    }
+
+    private static void OpenLog()
+    {
+        if (Log.File is not { } file) return;
+        if (!File.Exists(file)) Log.Write("Log opened.");
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            Log.Write($"Could not open the log: {e.Message}");
         }
     }
 
@@ -253,6 +307,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private void Quit()
     {
+        Log.Write(RestartPath is null ? "Quit." : "Quit to start the new version.");
         _isClosing = true;
         _timer.Stop();
         _updateTimer.Stop();

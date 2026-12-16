@@ -203,6 +203,7 @@ internal static class Tests
 
         UpdaterTests();
         MotionTests(now);
+        LogTests(now);
         File.Delete(file0);
 
         Environment.SetEnvironmentVariable("ANTHROPIC_BASE_URL", "x");
@@ -344,6 +345,44 @@ internal static class Tests
         }
         finally
         {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    private static void LogTests(DateTimeOffset now)
+    {
+        Is("log line", Log.Line(now, "Reading\r\nfailed"), "2026-12-02 19:40:00.000 -05:00  Reading failed");
+        Is("long line cut", Log.Line(now, new string('x', 5000)).Length, "2026-12-02 19:40:00.000 -05:00  ".Length + 1000);
+        Is("old log name", Path.GetFileName(Log.OldFile(@"C:\x\log.txt")), "log.old.txt");
+
+        var ok = new UsageReading(UsageStatus.Ok, [new("Current session", 58, null, null), new("Current week (all models)", 9, null, null)], now);
+        Is("reading logged", TrayContext.Describe(ok, TimeSpan.FromMilliseconds(740)), "Reading in 0.7 s: 5-hour limit 58%, Weekly · all models 9%.");
+        var failed = UsageReading.Failed(UsageStatus.CliError, now, "exit code 1");
+        Is("failure logged", TrayContext.Describe(failed, TimeSpan.FromSeconds(2)), $"Reading failed in 2.0 s: {failed.Message}");
+
+        var folder = Directory.CreateTempSubdirectory("claude-usage-tray-log-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "logs", "log.txt");
+            Log.File = file;
+            Log.Write("first");
+            Log.Write("second");
+            var lines = File.ReadAllLines(file);
+            Is("log appends", (lines.Length, lines[0].EndsWith("  first"), lines[1].EndsWith("  second")), (2, true, true));
+            File.WriteAllText(file, new string('x', (int)Log.MaxSize - 10));
+            Log.Write("after the limit");
+            Is("log rotates", (File.Exists(Log.OldFile(file)), File.ReadAllLines(file).Length), (true, 1));
+            Is("old log kept", new FileInfo(Log.OldFile(file)).Length, Log.MaxSize - 10);
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Log.Write("while locked");
+            Is("locked log does not throw", File.ReadAllLines(file).Length, 1);
+            Log.File = null;
+            Log.Write("nowhere");
+            Is("log off writes nothing", File.ReadAllLines(file).Length, 1);
+        }
+        finally
+        {
+            Log.File = null;
             Directory.Delete(folder, true);
         }
     }

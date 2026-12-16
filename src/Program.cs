@@ -10,8 +10,15 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        Log.File = Path.Combine(AppSettings.Folder, "log.txt");
+        var updated = args.Contains("--updated");
         using var mutex = new Mutex(true, @"Local\claude-usage-tray", out var isFirst);
-        if (!isFirst) return;
+        if (!isFirst)
+        {
+            Log.Write("Another copy of the app is running: this one exits.");
+            return;
+        }
+        Log.Write($"Started version {Updater.Current}{(updated ? " after an update" : "")} from {Environment.ProcessPath}.");
 
         var timeout = double.TryParse(Option(args, "--timeout"), CultureInfo.InvariantCulture, out var s) && s > 0
             ? TimeSpan.FromSeconds(s) : TimeSpan.FromSeconds(30);
@@ -20,7 +27,7 @@ internal static class Program
         using var cli = new ClaudeCli(Option(args, "--cli"), timeout);
         using var updater = new Updater();
         using var context = new TrayContext(cli, new AppSettings(Path.Combine(AppSettings.Folder, "settings.json")),
-            updater, args.Contains("--updated"));
+            updater, updated);
         Application.Run(context);
         if (context.RestartPath is not { } path) return;
 
@@ -32,10 +39,12 @@ internal static class Program
         try
         {
             using var process = Process.Start(start);
+            Log.Write("Started the new version.");
         }
-        catch (Win32Exception)
+        catch (Win32Exception e)
         {
             // The new version starts at the next sign-in, or by hand.
+            Log.Write($"Could not start the new version: {e.Message}");
         }
     }
 

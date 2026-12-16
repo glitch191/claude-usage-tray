@@ -17,7 +17,8 @@ A Windows tray icon that shows how much of your Claude plan you have used. It is
 - **Left click**: refreshes the usage and opens a panel with each limit, its reset time and a bar. Orange from 75%, red from 90%.
 - **Animations**: when a value changes, the icon digits that change roll up or down and its color fades, and each bar glides to its new value. They follow the Windows "Animation effects" setting.
 - **Notifications**: at 75% and 90%, once per period while the app runs.
-- **Right click**: refresh, refresh interval (1 to 60 minutes, 5 by default), usage page, start with Windows, panel zoom, icon font and color, automatic updates, quit.
+- **Log**: \`%LOCALAPPDATA%\claude-usage-tray\log.txt\` notes each start, reading, update check and quit, one line each. Past 1 MB it becomes \`log.old.txt\`, so it never takes more than 2 MB. It holds the percentages and error messages, never a token, an account or the raw output of Claude Code, and it stays on this computer. **Open log** in the menu opens it.
+- **Right click**: refresh, refresh interval (1 to 60 minutes, 5 by default), usage page, open log, start with Windows, panel zoom, icon font and color, automatic updates, quit.
 - **Updates**: once a minute after start, then every 6 hours, the app checks the latest release of this repository. A newer version is downloaded, checked against the SHA-256 that GitHub computed for it, and installed in place under the same file name, then the app restarts and says so. Uncheck **Update automatically** in the menu to turn this off. Nothing is installed while a reading runs or the icon window is open.
 - **Panel zoom**: 50% to 200%, 125% by default. With the panel open: Ctrl + plus, Ctrl + minus, Ctrl + wheel, and Ctrl + 0 for the default.
 
