@@ -33,6 +33,9 @@ internal sealed record UsageLimit(string Source, double Percent, DateTimeOffset?
 /// <param name="Detail">What Claude Code or Windows said about a failure, shown after the message.</param>
 internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit> Limits, DateTimeOffset At, string? Detail = null)
 {
+    /// <summary>Which Claude Code answered and how, for the log.</summary>
+    public string? Via { get; init; }
+
     public UsageLimit? Session => Limits.FirstOrDefault(l => l.IsSession);
 
     public static UsageReading Failed(UsageStatus status, DateTimeOffset at, string? detail = null) => new(status, [], at, Clean(detail));
@@ -59,9 +62,12 @@ internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit
     };
 }
 
-/// <summary>The only file that depends on the text of /usage.</summary>
+/// <summary>The only file that depends on what Claude Code answers.</summary>
 internal static partial class UsageParser
 {
+    private const string SessionSource = "Current session";
+    private const string WeekSource = "Current week (all models)";
+
     // Claude Code 2.1.292: "Current session: 30% used · resets Dec 2, 11:30pm (America/Toronto)".
     // Claude Code 2.1.347 adds parts before the reset: "58% used · 1h 19m of 5h · resets ...". Any such part is skipped.
     [GeneratedRegex(@"^(?<label>[^:\r\n]+): (?<pct>\d+(?:\.\d+)?)% used(?:\s+·\s+(?!resets )[^·\r\n]+?)*(?:\s+·\s+resets (?<reset>[^\r\n]+?))?\s*$", RegexOptions.Multiline)]
@@ -69,6 +75,83 @@ internal static partial class UsageParser
 
     [GeneratedRegex(@"^(?<when>.+?)(?: \((?<zone>[^)]+)\))?$")]
     private static partial Regex ResetText();
+
+    /// <summary>Answer to the get_usage control request, or null when the line is another message.</summary>
+    public static UsageReading? ParseData(string line, string requestId, DateTimeOffset now)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            if (Text(doc.RootElement, "type") != "control_response" || Get(doc.RootElement, "response") is not { } answer
+                || Text(answer, "request_id") != requestId) return null;
+            if (Text(answer, "subtype") != "success") return UsageReading.Failed(UsageStatus.CliError, now, Text(answer, "error"));
+            if (Get(answer, "response") is not { } usage) return UsageReading.Failed(UsageStatus.UnknownFormat, now);
+            if (Get(usage, "rate_limits") is not { } rates)
+                return UsageReading.Failed(Text(usage, "subscription_type") is null ? UsageStatus.NotLoggedIn : UsageStatus.NoLimits, now);
+
+            var limits = Rows(rates);
+            if (limits.Count == 0) limits = Windows(rates);
+            return limits.Count > 0 ? new UsageReading(UsageStatus.Ok, limits, now) : UsageReading.Failed(UsageStatus.UnknownFormat, now);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>"limits": one row per limit, including limits this app does not know.</summary>
+    private static List<UsageLimit> Rows(JsonElement rates)
+    {
+        var limits = new List<UsageLimit>();
+        if (!rates.TryGetProperty("limits", out var rows) || rows.ValueKind != JsonValueKind.Array) return limits;
+        foreach (var row in rows.EnumerateArray())
+            if (Text(row, "kind") is { } kind)
+                Add(limits, kind switch
+                {
+                    "session" => SessionSource,
+                    "weekly_all" => WeekSource,
+                    _ when Text(row, "group") == "weekly" => $"Current week ({ScopeName(row) ?? Words(kind)})",
+                    _ => ScopeName(row) ?? Words(kind),
+                }, row, "percent");
+        return limits;
+    }
+
+    /// <summary>Older layout: one property per limit.</summary>
+    private static List<UsageLimit> Windows(JsonElement rates)
+    {
+        var limits = new List<UsageLimit>();
+        foreach (var (name, source) in new[] { ("five_hour", SessionSource), ("seven_day", WeekSource),
+            ("seven_day_opus", "Current week (Opus)"), ("seven_day_sonnet", "Current week (Sonnet)") })
+            if (Get(rates, name) is { } window) Add(limits, source, window, "utilization");
+        return limits;
+    }
+
+    private static void Add(List<UsageLimit> limits, string source, JsonElement item, string percentName)
+    {
+        if (!item.TryGetProperty(percentName, out var p) || p.ValueKind != JsonValueKind.Number
+            || limits.Any(l => l.Source == source)) return;
+        DateTimeOffset? reset = DateTimeOffset.TryParse(Text(item, "resets_at"), CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+        limits.Add(new UsageLimit(source, p.GetDouble(), reset, null));
+    }
+
+    private static string? ScopeName(JsonElement row)
+    {
+        if (Get(row, "scope") is not { } scope) return null;
+        foreach (var part in new[] { "model", "surface" })
+            if ((Text(scope, part) ?? (Get(scope, part) is { } p ? Text(p, "display_name") : null)) is { } name) return name;
+        return Text(scope, "display_name");
+    }
+
+    /// <summary>"weekly_new_model" becomes "new model".</summary>
+    private static string Words(string kind)
+        => (kind.StartsWith("weekly_", StringComparison.Ordinal) ? kind[7..] : kind).Replace('_', ' ');
+
+    private static JsonElement? Get(JsonElement item, string name)
+        => item.ValueKind == JsonValueKind.Object && item.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Object ? v : null;
+
+    private static string? Text(JsonElement item, string name)
+        => item.ValueKind == JsonValueKind.Object && item.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     public static UsageReading Parse(string json, DateTimeOffset now)
     {

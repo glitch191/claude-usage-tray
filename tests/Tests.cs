@@ -204,6 +204,7 @@ internal static class Tests
         UpdaterTests();
         MotionTests(now);
         LogTests(now);
+        DataTests(now);
         File.Delete(file0);
 
         Environment.SetEnvironmentVariable("ANTHROPIC_BASE_URL", "x");
@@ -347,6 +348,85 @@ internal static class Tests
         {
             Directory.Delete(folder, true);
         }
+    }
+
+    // Shape of the get_usage answer of Claude Code 2.1.292, 2.1.347 and 2.1.354.
+    private static string Data(string rates, string plan = "\"pro\"", string id = "u")
+        => $$"""{"type":"control_response","response":{"subtype":"success","request_id":"{{id}}","response":{"subscription_type":{{plan}},"rate_limits_available":true,"rate_limits":{{rates}} } } }""";
+
+    private const string Window5 = """ "five_hour":{"utilization":29,"resets_at":"2026-12-21T21:40:00+00:00"} """;
+    private const string Window7 = """ "seven_day":{"utilization":71,"resets_at":"2026-12-22T04:00:00+00:00"} """;
+    private const string Row5 = """{"kind":"session","group":"session","percent":29,"resets_at":"2026-12-21T21:40:00+00:00","scope":null,"percent_precise":28.5}""";
+    private const string Row7 = """{"kind":"weekly_all","group":"weekly","percent":71,"resets_at":"2026-12-22T04:00:00+00:00","scope":null}""";
+
+    private static void DataTests(DateTimeOffset now)
+    {
+        static string Labels(UsageReading? r) => string.Join("|", r!.Limits.Select(l => $"{l.LongLabel} {Format.Percent(l.Percent)}"));
+        UsageReading? Read(string line) => UsageParser.ParseData(line, "u", now);
+
+        var both = Read(Data($$"""{ {{Window5}}, {{Window7}}, "seven_day_opus":null, "limits":[{{Row5}},{{Row7}}]}"""));
+        Is("data", Labels(both), "5-hour limit 29%|Weekly · all models 71%");
+        Is("data session reset", both!.Session!.ResetsAt!.Value.UtcDateTime, new DateTime(2026, 12, 21, 21, 40, 0));
+        Is("data without rows", Labels(Read(Data($$"""{ {{Window5}}, {{Window7}}, "seven_day_opus":null}"""))), "5-hour limit 29%|Weekly · all models 71%");
+        Is("data model window", Labels(Read(Data("""{"seven_day_opus":{"utilization":7.5,"resets_at":null}}"""))), "Weekly · Opus 7.5%");
+        string Row(string kind, string group, string scope) => Labels(Read(Data($$"""{"limits":[{"kind":"{{kind}}","group":"{{group}}","percent":5,"scope":{{scope}}}]}""")));
+        Is("scoped model", Row("weekly_scoped", "weekly", """{"model":{"display_name":"Opus"}}"""), "Weekly · Opus 5%");
+        Is("scoped model name", Row("weekly_scoped", "weekly", """{"model":"Sonnet"}"""), "Weekly · Sonnet 5%");
+        Is("new weekly limit", Row("weekly_new_model", "weekly", "null"), "Weekly · new model 5%");
+        Is("new limit", Row("monthly", "month", "null"), "monthly 5%");
+        Is("repeated row", Read(Data($$"""{"limits":[{{Row5}},{{Row5}}]}"""))!.Limits.Count, 1);
+        Is("row without percent", Labels(Read(Data($$"""{"limits":[{"kind":"weekly_all","group":"weekly","percent":null},{{Row5}}]}"""))), "5-hour limit 29%");
+        Is("data signed out", Read(Data("null", "null"))!.Status, UsageStatus.NotLoggedIn);
+        Is("data no limits", Read(Data("null"))!.Status, UsageStatus.NoLimits);
+        Is("data unknown", Read(Data("""{"renamed":1}"""))!.Status, UsageStatus.UnknownFormat);
+        Is("data refused", Read("""{"type":"control_response","response":{"subtype":"error","request_id":"u","error":"Unsupported control request subtype: get_usage"}}""")!.Message,
+            "Claude Code reported an error: Unsupported control request subtype: get_usage.");
+        foreach (var other in new[] { "", "text", "[]", "3", "{\"type\":\"system\"}", Data("{}", id: "other") })
+            Is($"other line <{other}>", Read(other) is null, true);
+        Is("answer named in the log", TrayContext.Describe(both with { Via = "Claude Code 2.1.354, data" }, TimeSpan.FromSeconds(1)),
+            "Reading in 1.0 s: 5-hour limit 29%, Weekly · all models 71%. [Claude Code 2.1.354, data]");
+
+        var folder = Directory.CreateTempSubdirectory("claude-usage-tray-cli-").FullName;
+        try
+        {
+            string local = Path.Combine(folder, "local"), roaming = Path.Combine(folder, "roaming");
+            string Exe(params string[] parts)
+            {
+                var file = Path.Combine([folder, .. parts, "claude.exe"]);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, "");
+                return file;
+            }
+            Is("no desktop app", ClaudeCli.Bundled(local, roaming), null);
+            var old = Exe("roaming", "Claude", "claude-code", "2.1.99");
+            Is("desktop app", ClaudeCli.Bundled(local, roaming), old);
+            var latest = Exe("local", "Claude-Data", "claude_x", "claude-code", "2.1.354", "3c0b");
+            Is("newest desktop version", ClaudeCli.Bundled(local, roaming), latest);
+
+            // Stand-in for claude.exe: one answer to the data request, another to /usage.
+            var fake = Path.Combine(folder, "claude.cmd");
+            File.WriteAllText(fake, "@echo off\r\necho %* | findstr stream-json >nul && (type \"%~dp0data.txt\") || (type \"%~dp0text.txt\")\r\n");
+            UsageReading Ask(string data, string text)
+            {
+                File.WriteAllText(Path.Combine(folder, "data.txt"), data + "\n");
+                File.WriteAllText(Path.Combine(folder, "text.txt"), text);
+                using var cli = new ClaudeCli(fake, TimeSpan.FromSeconds(10));
+                return cli.ReadAsync().GetAwaiter().GetResult();
+            }
+            var good = "{\"type\":\"system\"}\n" + Data($$"""{"limits":[{{Row5}}]}""", id: "usage");
+            var used = Ask(good, Json(Real2347));
+            Is("data used first", (used.Session!.Percent, used.Via!.EndsWith(", data")), (29d, true));
+            var refused = Ask("""{"type":"control_response","response":{"subtype":"error","request_id":"usage","error":"Unsupported"}}""", Json(Real2347));
+            Is("text used when data is refused", (refused.Session!.Percent, refused.Via!.EndsWith("text because data gave CliError")), (58d, true));
+            Is("text used without a data answer", Ask("", Json(Real2347)).Session!.Percent, 58d);
+            Is("both failed", Ask("", Json("hello")).Status, UsageStatus.UnknownFormat);
+            Is("both signed out", Ask(Data("null", "null", "usage"), Json(LoggedOut)).Status, UsageStatus.NotLoggedIn);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+
     }
 
     private static void LogTests(DateTimeOffset now)

@@ -153,9 +153,10 @@ internal sealed class TrayContext : ApplicationContext
     internal static string Describe(UsageReading reading, TimeSpan took)
     {
         var seconds = took.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-        return reading.Status == UsageStatus.Ok
+        var line = reading.Status == UsageStatus.Ok
             ? $"Reading in {seconds} s: {string.Join(", ", reading.Limits.Select(l => $"{l.LongLabel} {Format.Percent(l.Percent)}"))}."
             : $"Reading failed in {seconds} s: {reading.Message}";
+        return reading.Via is null ? line : $"{line} [{reading.Via}]";
     }
 
     private void Notify(UsageReading reading)

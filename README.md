@@ -17,9 +17,9 @@ A Windows tray icon that shows how much of your Claude plan you have used. It is
 - **Left click**: refreshes the usage and opens a panel with each limit, its reset time and a bar. Orange from 75%, red from 90%.
 - **Animations**: when a value changes, the icon digits that change roll up or down and its color fades, and each bar glides to its new value. They follow the Windows "Animation effects" setting.
 - **Notifications**: at 75% and 90%, once per period while the app runs.
-- **Log**: \`%LOCALAPPDATA%\claude-usage-tray\log.txt\` notes each start, reading, update check and quit, one line each. Past 1 MB it becomes \`log.old.txt\`, so it never takes more than 2 MB. It holds the percentages and error messages, never a token, an account or the raw output of Claude Code, and it stays on this computer. **Open log** in the menu opens it.
+- **Log**: `%LOCALAPPDATA%\claude-usage-tray\log.txt` notes each start, reading (with the Claude Code version that answered), update check and quit, one line each. Past 1 MB it becomes `log.old.txt`, so it never takes more than 2 MB. It holds the percentages and error messages, never a token, an account or the raw output of Claude Code, and it stays on this computer. **Open log** in the menu opens it.
 - **Right click**: refresh, refresh interval (1 to 60 minutes, 5 by default), usage page, open log, start with Windows, panel zoom, icon font and color, automatic updates, quit.
-- **Updates**: once a minute after start, then every 6 hours, the app checks the latest release of this repository. A newer version is downloaded, checked against the SHA-256 that GitHub computed for it, and installed in place under the same file name, then the app restarts and says so. Uncheck **Update automatically** in the menu to turn this off. Nothing is installed while a reading runs or the icon window is open.
+- **Updates**: one minute after start, then every 6 hours, the app checks the latest release of this repository. A newer version is downloaded, checked against the SHA-256 that GitHub computed for it, and installed in place under the same file name, then the app restarts and says so. Uncheck **Update automatically** in the menu to turn this off. Nothing is installed while a reading runs or the icon window is open.
 - **Panel zoom**: 50% to 200%, 125% by default. With the panel open: Ctrl + plus, Ctrl + minus, Ctrl + wheel, and Ctrl + 0 for the default.
 
 ## Requirements
@@ -43,11 +43,13 @@ Windows may place the icon in the hidden area: open `^` next to the clock and dr
 
 ## How it works
 
-The app runs the `/usage` command of Claude Code in the background. In tests with Claude Code 2.1.292, this command reported no tokens, no model call and no cost. Claude Code asks Anthropic for the limits over the network. The app itself reads no credentials. For updates it also calls the public GitHub API, with no token and no personal data.
+The app asks Claude Code for the usage in the background, with its `get_usage` control request, which returns data rather than text and calls no model. If that fails, it runs the `/usage` command and reads its text. Claude Code asks Anthropic for the limits over the network. The app itself reads no credentials. For updates it also calls the public GitHub API, with no token and no personal data.
 
 Automatic updates run whatever is published as a release of this repository: protect the GitHub account that owns it with two-factor authentication. The SHA-256 check guards against a damaged or altered download, not against a release published from a stolen account. Versions before 0.1.5 do not update themselves.
 
-The output of `/usage` is text that may change with a Claude Code update. The app reads the formats of Claude Code 2.1.292 and 2.1.347. Only `src/UsageParser.cs` depends on it. If the format is not recognized, the icon turns gray and the panel says so. When a reading fails, the panel and the tooltip show what Claude Code answered.
+It uses the installed `claude.exe` first, then the one inside the Claude desktop app if the first one cannot answer. The log says which one answered and how.
+
+`get_usage` is experimental, so either answer may change with a Claude Code update. Both were tested with Claude Code 2.1.292, 2.1.347 and 2.1.354. Limits that Anthropic adds appear without an update of this app. Only `src/UsageParser.cs` depends on these answers. In tests, Claude Code repeated its last answer for about a minute instead of asking Anthropic again. If the format is not recognized, the icon turns gray and the panel says so. When a reading fails, the panel and the tooltip show what Claude Code answered.
 
 ## Configuration
 
