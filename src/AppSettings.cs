@@ -2,6 +2,9 @@ using System.Text.Json;
 
 namespace ClaudeUsageTray;
 
+/// <summary>Limit shown in the icon.</summary>
+internal enum IconShows { Session, Week, Alternate }
+
 /// <summary>Panel zoom, refresh interval, icon look and updates, kept between launches.</summary>
 internal sealed class AppSettings
 {
@@ -22,12 +25,15 @@ internal sealed class AppSettings
 
     public IconStyle Icon { get; private set; } = IconStyle.Default;
 
+    public IconShows Shows { get; private set; } = IconShows.Session;
+
     /// <summary>Installs newer GitHub releases by itself. On by default.</summary>
     public bool AutoUpdate { get; private set; } = true;
 
     public event Action? ZoomChanged;
     public event Action? IntervalChanged;
     public event Action? IconChanged;
+    public event Action? ShowsChanged;
 
     /// <param name="file">Settings file, or null to keep settings in memory.</param>
     public AppSettings(string? file)
@@ -39,6 +45,8 @@ internal sealed class AppSettings
             using var doc = JsonDocument.Parse(File.ReadAllText(file));
             if (Number(doc.RootElement, "zoom") is { } zoom) Zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
             if (Number(doc.RootElement, "intervalMinutes") is { } minutes && Intervals.Contains(minutes)) Interval = minutes;
+            foreach (var shows in Enum.GetValues<IconShows>())
+                if (Word(doc.RootElement, "iconShows") == shows.ToString().ToLowerInvariant()) Shows = shows;
             var style = Number(doc.RootElement, "iconStyle") is { } n && n is >= 0 and <= 3 ? (FontStyle)n : Icon.Style;
             if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("autoUpdate", out var auto)
                 && auto.ValueKind is JsonValueKind.True or JsonValueKind.False) AutoUpdate = auto.GetBoolean();
@@ -76,6 +84,14 @@ internal sealed class AppSettings
         IconChanged?.Invoke();
     }
 
+    public void SetShows(IconShows shows)
+    {
+        if (shows == Shows) return;
+        Shows = shows;
+        Save();
+        ShowsChanged?.Invoke();
+    }
+
     public void SetAutoUpdate(bool value)
     {
         if (value == AutoUpdate) return;
@@ -104,6 +120,7 @@ internal sealed class AppSettings
                 iconFont = Icon.Family == IconStyle.Default.Family ? null : Icon.Family,
                 iconStyle = (int)Icon.Style,
                 iconColor = Icon.Color == IconStyle.Default.Color ? null : IconStyle.ToHex(Icon.Color),
+                iconShows = Shows.ToString().ToLowerInvariant(),
                 autoUpdate = AutoUpdate,
             }));
         }

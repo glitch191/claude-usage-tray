@@ -10,6 +10,8 @@ internal sealed record UsageLimit(string Source, double Percent, DateTimeOffset?
 {
     public bool IsSession => Source.Equals("Current session", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsWeek => ShortLabel == "Week";
+
     public string ShortLabel
     {
         get
@@ -37,6 +39,9 @@ internal sealed record UsageReading(UsageStatus Status, IReadOnlyList<UsageLimit
     public string? Via { get; init; }
 
     public UsageLimit? Session => Limits.FirstOrDefault(l => l.IsSession);
+
+    /// <summary>Weekly limit for all models.</summary>
+    public UsageLimit? Week => Limits.FirstOrDefault(l => l.IsWeek);
 
     public static UsageReading Failed(UsageStatus status, DateTimeOffset at, string? detail = null) => new(status, [], at, Clean(detail));
 

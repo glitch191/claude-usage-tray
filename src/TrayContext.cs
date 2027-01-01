@@ -10,6 +10,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(6);
     private const int IconDuration = 350;
+    private const int TurnDuration = 5_000;
 
     private readonly ClaudeCli _cli;
     private readonly Updater _updater;
@@ -24,6 +25,9 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _interval = new("Refresh every");
     private readonly ToolStripMenuItem _zoom = new("Zoom");
     private readonly System.Windows.Forms.Timer _iconFrame = new() { Interval = 33 };
+    private readonly ToolStripMenuItem _shows = new("Icon shows");
+    private readonly System.Windows.Forms.Timer _turn = new() { Interval = TurnDuration };
+    private bool _weekTurn;
     private GlyphFace? _face;
     private GlyphFace _faceFrom;
     private long _faceStart;
@@ -57,8 +61,14 @@ internal sealed class TrayContext : ApplicationContext
             if (text != _tray.Text) _tray.Text = text;
         };
         _settings.IconChanged += RestyleTray;
+        _settings.ShowsChanged += RestartTurns;
+        _turn.Tick += (_, _) =>
+        {
+            _weekTurn = !_weekTurn;
+            UpdateTray();
+        };
         _iconFrame.Tick += (_, _) => ShowIconFrame();
-        UpdateTray();
+        RestartTurns();
         _tray.Visible = true;
 
         _timer.Tick += async (_, _) => await ReadAsync();
@@ -95,6 +105,9 @@ internal sealed class TrayContext : ApplicationContext
             _zoom.DropDownItems.Add(new ToolStripMenuItem($"{value}%", null, (_, _) => _settings.SetZoom(value)) { Tag = value });
         }
         _menu.Items.Add(_zoom);
+        foreach (var (shows, name) in new[] { (IconShows.Session, "5-hour limit"), (IconShows.Week, "Weekly limit"), (IconShows.Alternate, "Alternate") })
+            _shows.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => _settings.SetShows(shows)) { Tag = shows });
+        _menu.Items.Add(_shows);
         _menu.Items.Add("Customize icon...", null, (_, _) => CustomizeIcon());
         _autoUpdate.Click += (_, _) => _settings.SetAutoUpdate(!_settings.AutoUpdate);
         _menu.Items.Add(_autoUpdate);
@@ -105,6 +118,7 @@ internal sealed class TrayContext : ApplicationContext
             _startup.Checked = IsStartup();
             _autoUpdate.Checked = _settings.AutoUpdate;
             foreach (ToolStripMenuItem item in _interval.DropDownItems) item.Checked = (int)item.Tag! == _settings.Interval;
+            foreach (ToolStripMenuItem item in _shows.DropDownItems) item.Checked = (IconShows)item.Tag! == _settings.Shows;
             foreach (ToolStripMenuItem item in _zoom.DropDownItems) item.Checked = (int)item.Tag! == _settings.Zoom;
         };
     }
@@ -114,6 +128,15 @@ internal sealed class TrayContext : ApplicationContext
         _timer.Stop();
         _timer.Interval = _settings.Interval * 60_000;
         _timer.Start();
+    }
+
+    /// <summary>Shows the chosen limit at once. Alternating starts with the 5-hour limit.</summary>
+    private void RestartTurns()
+    {
+        _turn.Stop();
+        _weekTurn = false;
+        if (_settings.Shows == IconShows.Alternate) _turn.Start();
+        UpdateTray();
     }
 
     private async Task TogglePanelAsync()
@@ -176,8 +199,10 @@ internal sealed class TrayContext : ApplicationContext
     private void UpdateTray(bool animate = true, bool force = false)
     {
         var now = DateTimeOffset.Now;
-        _tray.Text = _state.Tooltip(now);
-        var face = TrayGlyph.Face(_state.SessionPercent(now), _state.IsStale, _settings.Icon);
+        var text = _state.Tooltip(now);
+        if (text != _tray.Text) _tray.Text = text;
+        var (percent, isWeek) = _state.IconValue(_settings.Shows, _weekTurn, now);
+        var face = TrayGlyph.Face(percent, _state.IsStale, _settings.Icon, isWeek);
         if (face == _face && !force) return;
 
         // A change during a roll starts from the number it was rolling to.
@@ -313,6 +338,7 @@ internal sealed class TrayContext : ApplicationContext
         _timer.Stop();
         _updateTimer.Stop();
         _iconFrame.Stop();
+        _turn.Stop();
         _stop.Cancel();
         _tray.Visible = false;
         _cli.Dispose();
@@ -325,7 +351,9 @@ internal sealed class TrayContext : ApplicationContext
         {
             _settings.IntervalChanged -= RestartTimer;
             _settings.IconChanged -= RestyleTray;
+            _settings.ShowsChanged -= RestartTurns;
             _iconFrame.Dispose();
+            _turn.Dispose();
             _timer.Dispose();
             _updateTimer.Dispose();
             _stop.Dispose();

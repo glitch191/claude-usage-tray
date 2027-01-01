@@ -201,6 +201,19 @@ internal static class Tests
         File.WriteAllText(file0, "{\"autoUpdate\":\"no\"}");
         Is("invalid updates value", new AppSettings(file0).AutoUpdate, true);
 
+        Is("icon limit by default", new AppSettings(file0).Shows, IconShows.Session);
+        var shown = new AppSettings(file0);
+        var changes = 0;
+        shown.ShowsChanged += () => changes++;
+        shown.SetShows(IconShows.Alternate);
+        shown.SetShows(IconShows.Alternate);
+        Is("icon limit changed once", changes, 1);
+        Is("icon limit kept", new AppSettings(file0).Shows, IconShows.Alternate);
+        Is("other settings kept", new AppSettings(file0).Zoom, shown.Zoom);
+        File.WriteAllText(file0, "{\"iconShows\":\"2\"}");
+        Is("invalid icon limit", new AppSettings(file0).Shows, IconShows.Session);
+
+        IconTests(now);
         UpdaterTests();
         MotionTests(now);
         LogTests(now);
@@ -250,6 +263,7 @@ internal static class Tests
             Capture(dialog, Path.Combine(folder, "customize-icon.png"));
         }
         if (args is ["--render", var file]) Render(file, r, now);
+        if (args is ["--icons", var icons]) Icons(icons);
         if (args is ["--frames", var frames]) Frames(frames, now);
 
         Console.WriteLine($"{_count - _failed}/{_count} passed");
@@ -559,6 +573,69 @@ internal static class Tests
     }
 
     /// <summary>Frames of the icon and the panel animations, for review.</summary>
+    private static void IconTests(DateTimeOffset now)
+    {
+        UsageLimit session = new("Current session", 10, now.AddHours(2), null), week = new("Current week (all models)", 92, now.AddDays(3), null),
+            model = new("Current week (Opus)", 50, now.AddDays(3), null);
+        static UsageState State(DateTimeOffset at, params UsageLimit[] limits)
+        {
+            var state = new UsageState();
+            state.Apply(new UsageReading(UsageStatus.Ok, limits, at));
+            return state;
+        }
+        var both = State(now, session, model, week);
+        Is("icon session", both.IconValue(IconShows.Session, true, now), (10d, false));
+        Is("icon week", both.IconValue(IconShows.Week, false, now), (92d, true));
+        Is("icon first turn", both.IconValue(IconShows.Alternate, false, now), (10d, false));
+        Is("icon second turn", both.IconValue(IconShows.Alternate, true, now), (92d, true));
+        Is("icon session past reset", both.IconValue(IconShows.Alternate, false, now.AddHours(3)), (92d, true));
+        Is("icon week past reset", both.IconValue(IconShows.Week, false, now.AddDays(4)), (null, true));
+        Is("icon no week", State(now, session, model).IconValue(IconShows.Alternate, true, now), (10d, false));
+        Is("icon no week, week chosen", State(now, session).IconValue(IconShows.Week, false, now), (null, true));
+        Is("icon no session", State(now, week).IconValue(IconShows.Alternate, false, now), (92d, true));
+        Is("icon nothing", new UsageState().IconValue(IconShows.Alternate, true, now), (null, false));
+
+        var style = IconStyle.Default;
+        foreach (var size in new[] { 16, 20, 24, 28, 32, 40, 48 })
+            foreach (var percent in new double?[] { 8, 32, 100, null })
+            {
+                GlyphFace plain = TrayGlyph.Face(percent, false, style), marked = TrayGlyph.Face(percent, false, style, true);
+                using var without = TrayGlyph.Draw(plain, plain, 1, size, style);
+                using var with = TrayGlyph.Draw(marked, marked, 1, size, style);
+                var line = TrayGlyph.WeekLine(size);
+                var middle = (X: size / 2, Y: line.Y);
+                Is($"week line {size} {percent}", with.GetPixel(middle.X, middle.Y).ToArgb(), IconStyle.Ink(marked.Back).ToArgb());
+                Is($"no week line {size} {percent}", without.GetPixel(middle.X, middle.Y).ToArgb(), plain.Back.ToArgb());
+                // The row above stays free, so the line never touches the digits.
+                var free = true;
+                for (var x = line.Left; x < line.Right; x++) free &= with.GetPixel(x, line.Y - 1).ToArgb() == marked.Back.ToArgb();
+                Is($"gap above the line {size} {percent}", free, true);
+            }
+    }
+
+    /// <summary>Icons without and with the weekly line, at real size and enlarged.</summary>
+    private static void Icons(string file)
+    {
+        var sizes = new[] { 16, 20, 24, 32 };
+        var cases = new (double? Percent, bool IsWeek)[] { (32, false), (32, true), (72, true), (80, true), (92, true), (100, true), (8, true), (null, true) };
+        const int cell = 150;
+        using var sheet = new Bitmap(cases.Length * cell + 10, sizes.Length * cell + 10);
+        using var g = Graphics.FromImage(sheet);
+        g.Clear(Color.FromArgb(32, 32, 32));
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+        for (var row = 0; row < sizes.Length; row++)
+            for (var col = 0; col < cases.Length; col++)
+            {
+                var face = TrayGlyph.Face(cases[col].Percent, false, IconStyle.Default, cases[col].IsWeek);
+                using var icon = TrayGlyph.Draw(face, face, 1, sizes[row], IconStyle.Default);
+                var big = sizes[row] * (96 / sizes[row]);
+                g.DrawImage(icon, 10 + col * cell, 10 + row * cell, big, big);
+                g.DrawImage(icon, 110 + col * cell, 10 + row * cell, sizes[row], sizes[row]);
+            }
+        sheet.Save(file);
+    }
+
     private static void Frames(string folder, DateTimeOffset now)
     {
         Directory.CreateDirectory(folder);

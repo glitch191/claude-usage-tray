@@ -18,7 +18,18 @@ internal sealed class UsageState
 
     /// <summary>5-hour percentage, or null when unknown or past its reset.</summary>
     public double? SessionPercent(DateTimeOffset now)
-        => LastGood?.Session is { } s && !(s.ResetsAt <= now) ? s.Percent : null;
+        => Current(LastGood?.Session, now);
+
+    /// <summary>What the icon shows. When alternating, a limit that is unknown loses its turn.</summary>
+    public (double? Percent, bool IsWeek) IconValue(IconShows shows, bool weekTurn, DateTimeOffset now)
+    {
+        double? session = SessionPercent(now), week = Current(LastGood?.Week, now);
+        var isWeek = shows == IconShows.Week || (shows == IconShows.Alternate && week is not null && (weekTurn || session is null));
+        return (isWeek ? week : session, isWeek);
+    }
+
+    private static double? Current(UsageLimit? limit, DateTimeOffset now)
+        => limit is not null && !(limit.ResetsAt <= now) ? limit.Percent : null;
 
     public string Tooltip(DateTimeOffset now)
     {

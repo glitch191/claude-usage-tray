@@ -27,19 +27,19 @@ internal sealed record Theme(Color Back, Color Text, Color Muted, Color Track, C
         : Accent;
 }
 
-/// <summary>What the icon shows: its number and its background.</summary>
-internal readonly record struct GlyphFace(string Text, Color Back);
+/// <summary>What the icon shows: its number, its background, and the line that marks the weekly limit.</summary>
+internal readonly record struct GlyphFace(string Text, Color Back, bool IsWeek = false);
 
 internal static class TrayGlyph
 {
-    public static GlyphFace Face(double? percent, bool isStale, IconStyle style)
+    public static GlyphFace Face(double? percent, bool isStale, IconStyle style, bool isWeek = false)
     {
         // Same colors on light and dark taskbars.
         var level = Theme.Light.Level(percent, isStale);
         var back = level == Theme.Light.Accent ? style.Color : level == Theme.Light.Warning ? IconStyle.Warning : level;
         // Truncated, so 100 never shows before the limit is reached.
         var text = percent is null ? "?" : Math.Min(999, Math.Floor(percent.Value)).ToString("0");
-        return new GlyphFace(text, back);
+        return new GlyphFace(text, back, isWeek);
     }
 
     public static Bitmap Draw(double? percent, bool isStale, int size, IconStyle style)
@@ -65,6 +65,14 @@ internal static class TrayGlyph
         g.SetClip(shape);
 
         using var ink = new SolidBrush(Motion.Mix(IconStyle.Ink(from.Back), IconStyle.Ink(to.Back), t));
+        var line = (from.IsWeek ? 1 - t : 0) + (to.IsWeek ? t : 0);
+        if (line > 0)
+        {
+            using var mark = new SolidBrush(Color.FromArgb((int)Math.Round(255 * line), ink.Color));
+            g.FillRectangle(mark, WeekLine(size));
+            // The digits make room for the line.
+            g.TranslateTransform(0, (float)(-Math.Max(1, size / 16) * line));
+        }
         var falls = int.TryParse(from.Text, out var a) && int.TryParse(to.Text, out var b) && b < a;
         // The old digit leaves by one side while the new one comes in from the other.
         var leave = (float)(t * size) * (falls ? 1 : -1);
@@ -96,6 +104,13 @@ internal static class TrayGlyph
             foreach (var p in oldGlyphs.Concat(newGlyphs)) p.Dispose();
         }
         return bitmap;
+    }
+
+    /// <summary>Whole pixels, below the digits.</summary>
+    internal static Rectangle WeekLine(int size)
+    {
+        int height = Math.Max(1, (int)Math.Round(size / 12d)), side = (int)Math.Round(size * 0.2);
+        return new Rectangle(side, size - height - Math.Max(1, size / 16), size - 2 * side, height);
     }
 
     private static void Fill(Graphics g, Brush ink, IEnumerable<GraphicsPath> paths, float dy)
